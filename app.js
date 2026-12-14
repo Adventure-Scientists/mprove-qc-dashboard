@@ -426,6 +426,12 @@ require([
     });
     S.firstDraw = true;
   }
+  // 0,0 means the phone had no GPS fix; those surveys are flagged, not mapped.
+  const hasLocation = (s) => !!s.geom && !(s.geom.x === 0 && s.geom.y === 0);
+  const inProjectArea = (s) => {
+    const b = C.projectArea;
+    return !b || (s.geom.x >= b.xmin && s.geom.x <= b.xmax && s.geom.y >= b.ymin && s.geom.y <= b.ymax);
+  };
   function colorFor(s) {
     const c = counts(s), qc = s.attr[C.qcFields.status];
     if (qc === "approved") return ["#389abd", "#fafbf9"];
@@ -436,7 +442,8 @@ require([
   function drawMap(list) {
     if (!S.gfx) return;
     S.gfx.removeAll();
-    const gs = list.filter((s) => s.geom).map((s) => {
+    const mapped = list.filter(hasLocation);
+    const gs = mapped.map((s) => {
       const [fill, line] = colorFor(s), sel = s.oid === S.selected;
       return new Graphic({
         geometry: { type: "point", x: s.geom.x, y: s.geom.y, spatialReference: { wkid: 4326 } },
@@ -447,7 +454,10 @@ require([
     S.gfx.addMany(gs);
     if (S.firstDraw && gs.length) {
       S.firstDraw = false;
-      S.view.when(() => S.view.goTo(gs, { animate: false }).catch(() => {}));
+      const inArea = gs.filter((g, i) => inProjectArea(mapped[i]));
+      const b = C.projectArea;
+      const target = inArea.length ? inArea : b ? { type: "extent", ...b, spatialReference: { wkid: 4326 } } : gs;
+      S.view.when(() => S.view.goTo(target, { animate: false }).catch(() => {}));
     }
   }
 
@@ -457,7 +467,7 @@ require([
     render();
     renderDetail();
     const s = S.byOid.get(oid);
-    if (zoom && s && s.geom && S.view) S.view.goTo({ center: [s.geom.x, s.geom.y], zoom: Math.max(S.view.zoom, 16) }).catch(() => {});
+    if (zoom && s && hasLocation(s) && S.view) S.view.goTo({ center: [s.geom.x, s.geom.y], zoom: Math.max(S.view.zoom, 16) }).catch(() => {});
     const tr = document.querySelector(`tr[data-oid="${oid}"]`);
     if (tr) tr.scrollIntoView({ block: "nearest" });
   }

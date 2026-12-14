@@ -41,6 +41,10 @@ window.QC_CONFIG = {
   qcFields: { status: "qc_status", notes: "qc_notes", reviewer: "qc_reviewer", date: "qc_date" },
   qcStatuses: ["approved", "needs_fix"],
 
+  // The map opens on surveys inside this box (WGS84 degrees, about 25 km around the
+  // Benoa Bay sites). Points outside it are still drawn; points at 0,0 are not.
+  projectArea: { xmin: 115.05, ymin: -8.85, xmax: 115.4, ymax: -8.6 },
+
   // Automatic check thresholds.
   checks: {
     earliestDate: "2026-11-01",
