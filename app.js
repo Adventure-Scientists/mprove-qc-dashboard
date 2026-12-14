@@ -1,0 +1,684 @@
+/* M-PROVE data quality dashboard.
+ * Sign-in: ArcGIS OAuth 2.0 (authorization code + PKCE). Every read and edit runs
+ * as the signed-in person, so the feature service's sharing and editing settings
+ * decide what they can see and change. Nothing here can delete records.
+ */
+require([
+  "esri/config",
+  "esri/identity/OAuthInfo",
+  "esri/identity/IdentityManager",
+  "esri/portal/Portal",
+  "esri/request",
+  "esri/Map",
+  "esri/views/MapView",
+  "esri/layers/GraphicsLayer",
+  "esri/Graphic",
+], (esriConfig, OAuthInfo, esriId, Portal, esriRequest, EsriMap, MapView, GraphicsLayer, Graphic) => {
+  const C = window.QC_CONFIG;
+  const SHARING = C.portalUrl + "/sharing";
+  const SYSTEM = new Set(["CreationDate", "Creator", "EditDate", "Editor", "parentglobalid"]);
+  const QCF = Object.values(C.qcFields);
+
+  const S = {
+    user: null,
+    svc: null,
+    layers: {}, // layerId -> metadata
+    tables: {}, // pmu -> layerId
+    surveys: [],
+    byOid: new Map(),
+    edits: {}, // "layerId:oid" -> {field: value}
+    selected: null,
+    sort: { key: "date", desc: true },
+    qcOn: false,
+    view: null,
+    gfx: null,
+  };
+
+  const $ = (sel) => document.querySelector(sel);
+  const esc = (v) =>
+    String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  const normGid = (g) => String(g || "").replace(/[{}]/g, "").toLowerCase();
+  const pretty = (code) =>
+    String(code ?? "")
+      .replace(/^under_/, "under ")
+      .replace(/(\d)_(\d)/g, "$1–$2")
+      .replace(/_/g, " ");
+
+  // ---------- time zone helpers ----------
+  const dtf = new Intl.DateTimeFormat("en-CA", {
+    timeZone: C.timeZone, year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+  });
+  function parts(ms) {
+    const o = {};
+    for (const p of dtf.formatToParts(new Date(ms))) if (p.type !== "literal") o[p.type] = Number(p.value);
+    return o;
+  }
+  function tzOffset(ms) {
+    const p = parts(ms);
+    return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - Math.floor(ms / 1000) * 1000;
+  }
+  const pad = (n) => String(n).padStart(2, "0");
+  function localDate(ms) {
+    if (ms == null) return "";
+    const p = parts(ms);
+    return `${p.year}-${pad(p.month)}-${pad(p.day)}`;
+  }
+  function localDateTime(ms) {
+    if (ms == null) return "";
+    const p = parts(ms);
+    return `${p.year}-${pad(p.month)}-${pad(p.day)}T${pad(p.hour)}:${pad(p.minute)}`;
+  }
+  function localToUtc(str) {
+    if (!str) return null;
+    const [d, t = "00:00"] = str.split("T");
+    const [y, m, da] = d.split("-").map(Number);
+    const [h, mi] = t.split(":").map(Number);
+    const guess = Date.UTC(y, m - 1, da, h, mi);
+    return guess - tzOffset(guess - tzOffset(guess));
+  }
+  const isDateTimeField = (f) => /time/i.test(f.name);
+
+  // ---------- requests ----------
+  async function rest(url, query = {}, method = "auto") {
+    const r = await esriRequest(url, { query: { f: "json", ...query }, method, responseType: "json" });
+    if (r.data && r.data.error) throw new Error(r.data.error.message || "Request failed");
+    return r.data;
+  }
+  async function queryAll(layerId, geometry) {
+    const meta = S.layers[layerId];
+    const out = [];
+    let offset = 0;
+    for (;;) {
+      const d = await rest(`${C.serviceUrl}/${layerId}/query`, {
+        where: "1=1", outFields: "*", returnGeometry: !!geometry, outSR: 4326,
+        orderByFields: meta.objectIdField, resultOffset: offset, resultRecordCount: 1000,
+      });
+      out.push(...d.features);
+      if (!d.exceededTransferLimit || !d.features.length) break;
+      offset += d.features.length;
+    }
+    return out;
+  }
+  async function attachmentsFor(layerId) {
+    if (!S.layers[layerId].hasAttachments) return new Map();
+    const d = await rest(`${C.serviceUrl}/${layerId}/queryAttachments`, { definitionExpression: "1=1" });
+    const m = new Map();
+    for (const g of d.attachmentGroups || []) m.set(g.parentObjectId, g.attachmentInfos);
+    return m;
+  }
+  function token() {
+    const c = esriId.findCredential(C.serviceUrl) || esriId.findCredential(SHARING);
+    return c ? c.token : "";
+  }
+  const attUrl = (layerId, oid, attId) =>
+    `${C.serviceUrl}/${layerId}/${oid}/attachments/${attId}?token=${encodeURIComponent(token())}`;
+
+  // ---------- sign-in ----------
+  esriConfig.portalUrl = C.portalUrl;
+  if (C.appId) {
+    esriId.registerOAuthInfos([
+      new OAuthInfo({ appId: C.appId, portalUrl: C.portalUrl, popup: false, flowType: "authorization-code" }),
+    ]);
+  }
+
+  async function init() {
+    try {
+      await esriId.checkSignInStatus(SHARING);
+      await start();
+    } catch (e) {
+      showSignin(C.appId ? "" : "This copy of the app has no OAuth client ID yet. Set appId in config.js (see README).");
+    }
+  }
+  function showSignin(msg) {
+    $("#signin").hidden = false;
+    $("#app").hidden = true;
+    $("#signin-msg").textContent = msg || "";
+    $("#signin-btn").disabled = !C.appId;
+  }
+  $("#signin-btn").addEventListener("click", () => {
+    esriId.getCredential(SHARING).then(start).catch((e) => showSignin(e.message));
+  });
+
+  async function start() {
+    const portal = new Portal({ url: C.portalUrl, authMode: "immediate" });
+    await portal.load();
+    S.user = portal.user;
+    $("#user").innerHTML = `<span>${esc(S.user.fullName || S.user.username)}</span><button id="signout">Sign out</button>`;
+    $("#signout").addEventListener("click", () => {
+      if (dirtyCount() && !confirm("You have unsaved edits. Sign out anyway?")) return;
+      esriId.destroyCredentials();
+      location.reload();
+    });
+    $("#signin").hidden = true;
+    try {
+      await loadData();
+    } catch (e) {
+      showSignin(
+        `Signed in as ${S.user.username}, but the survey data couldn't be read:\n${e.message}\n\n` +
+          "Your account may not be in the group the QC view is shared with. Ask a mapping admin to add you.",
+      );
+      $("#signin-btn").disabled = true;
+      return;
+    }
+    $("#app").hidden = false;
+    $("#filters").hidden = false;
+    initMap();
+    render();
+  }
+
+  // ---------- data ----------
+  async function loadData() {
+    S.svc = await rest(C.serviceUrl);
+    const all = [...(S.svc.layers || []), ...(S.svc.tables || [])];
+    await Promise.all(all.map(async (l) => (S.layers[l.id] = await rest(`${C.serviceUrl}/${l.id}`))));
+    for (const l of S.svc.tables || []) {
+      const m = /plastic_observation_(\w+)$/.exec(l.name);
+      if (m && C.pmus.includes(m[1])) S.tables[m[1]] = l.id;
+    }
+    const L = C.surveyLayerId;
+    const fieldNames = new Set(S.layers[L].fields.map((f) => f.name));
+    S.qcOn = [C.qcFields.status, C.qcFields.notes].every((f) => fieldNames.has(f));
+
+    const tableIds = Object.values(S.tables);
+    const [feats, att, ...rest2] = await Promise.all([
+      queryAll(L, true),
+      attachmentsFor(L),
+      ...tableIds.map((id) => queryAll(id, false)),
+      ...tableIds.map((id) => attachmentsFor(id)),
+    ]);
+    const tableRows = rest2.slice(0, tableIds.length);
+    const tableAtt = rest2.slice(tableIds.length);
+    const oidF = S.layers[L].objectIdField;
+
+    S.surveys = feats.map((f) => ({
+      oid: f.attributes[oidF],
+      gid: normGid(f.attributes[S.layers[L].globalIdField || "globalid"]),
+      attr: f.attributes,
+      geom: f.geometry,
+      photos: att.get(f.attributes[oidF]) || [],
+      items: Object.fromEntries(C.pmus.map((p) => [p, []])),
+      issues: [],
+    }));
+    S.byOid = new Map(S.surveys.map((s) => [s.oid, s]));
+    const byGid = new Map(S.surveys.map((s) => [s.gid, s]));
+    Object.entries(S.tables).forEach(([pmu, id], i) => {
+      const toid = S.layers[id].objectIdField;
+      for (const r of tableRows[i]) {
+        const s = byGid.get(normGid(r.attributes.parentglobalid));
+        if (s) s.items[pmu].push({ layerId: id, oid: r.attributes[toid], attr: r.attributes, photos: tableAtt[i].get(r.attributes[toid]) || [] });
+      }
+    });
+    computeAllIssues();
+    fillSiteFilter();
+  }
+
+  // ---------- automatic checks ----------
+  function siteCenters() {
+    const by = {};
+    for (const s of S.surveys) {
+      if (!s.geom || !s.attr.site) continue;
+      (by[s.attr.site] ||= []).push(s.geom);
+    }
+    const med = (a) => { const b = [...a].sort((x, y) => x - y); return b[Math.floor(b.length / 2)]; };
+    const out = {};
+    for (const [k, g] of Object.entries(by)) out[k] = { x: med(g.map((p) => p.x)), y: med(g.map((p) => p.y)) };
+    return out;
+  }
+  function km(a, b) {
+    const R = 6371, r = Math.PI / 180;
+    const dLat = (b.y - a.y) * r, dLon = (b.x - a.x) * r;
+    const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.y * r) * Math.cos(b.y * r) * Math.sin(dLon / 2) ** 2;
+    return 2 * R * Math.asin(Math.sqrt(h));
+  }
+  function computeAllIssues() {
+    const centers = siteCenters();
+    const dupKey = (s) => `${s.attr.site}|${s.attr.plot_id}|${localDate(s.attr.date_time)}`;
+    const dups = {};
+    for (const s of S.surveys) (dups[dupKey(s)] ||= []).push(s.oid);
+    for (const s of S.surveys) s.issues = issuesFor(s, centers, dups[dupKey(s)].filter((o) => o !== s.oid));
+  }
+  function issuesFor(s, centers, dupOids) {
+    const a = s.attr, out = [];
+    const add = (level, msg, pmu) => out.push({ level, msg, pmu });
+    const now = Date.now();
+    const earliest = localToUtc(C.checks.earliestDate + "T00:00");
+
+    if (!a.site) add("error", "Site is missing");
+    if (!a.plot_id) add("error", "Plot is missing");
+    else if (a.site && !String(a.plot_id).startsWith(a.site + "_")) add("error", `Plot ${a.plot_id} doesn't belong to site ${a.site}`);
+    if (a.date_time == null) add("error", "Survey date is missing");
+    else if (a.date_time > now + 864e5) add("error", "Survey date is in the future");
+    else if (a.date_time < earliest) add("warn", `Survey date is before ${C.checks.earliestDate}`);
+    if (a.date_plot_last_cleaned != null && a.date_time != null && a.date_plot_last_cleaned > a.date_time)
+      add("error", "Plot last cleaned after the survey date");
+    if (!s.geom || (s.geom.x === 0 && s.geom.y === 0)) add("error", "No location recorded");
+    else if (a.site && centers[a.site]) {
+      const d = km(s.geom, centers[a.site]);
+      if (d > C.checks.siteRadiusKm) add("warn", `Location is ${d.toFixed(1)} km from the other ${a.site} surveys`);
+    }
+    if (dupOids.length) add("warn", `Same plot and day as survey #${dupOids.join(", #")}`);
+
+    const kw = new Set(s.photos.map((p) => p.keywords));
+    let skipped = 0;
+    for (const pmu of C.pmus) {
+      const mon = a[`${pmu}_pmu_monitored`];
+      const cov = a[`plastic_coverage_percent_${pmu}`];
+      const items = s.items[pmu];
+      const P = pmu[0].toUpperCase() + pmu.slice(1);
+      if (mon == null || mon === "") { add("error", `${P} PMU: not answered whether it was monitored`, pmu); continue; }
+      if (mon === "no") {
+        skipped++;
+        if (!a[`pmu_skip_reason_${pmu}`]) add("warn", `${P} PMU skipped with no reason given`, pmu);
+        if (items.length) add("error", `${P} PMU marked not monitored but has ${items.length} item record(s)`, pmu);
+        continue;
+      }
+      if (cov == null) add("warn", `${P} PMU: plastic coverage % missing`, pmu);
+      else if (cov < 0 || cov > 100) add("error", `${P} PMU: coverage ${cov}% is outside 0–100`, pmu);
+      else if (cov > 0 && !items.length) add("warn", `${P} PMU: coverage ${cov}% but no items recorded`, pmu);
+      else if (cov === 0 && items.length) add("warn", `${P} PMU: ${items.length} item record(s) but coverage 0%`, pmu);
+      const expected = [...C.expectedPhotos.all.map((k) => k.replace("{pmu}", pmu)), ...(C.expectedPhotos[pmu] || [])];
+      const missing = expected.filter((k) => !kw.has(k));
+      if (missing.length) add("warn", `${P} PMU: missing photo(s): ${missing.map((k) => pretty(k.replace("_" + pmu, ""))).join(", ")}`, pmu);
+      items.forEach((it, i) => {
+        const v = (base) => it.attr[`${base}_${pmu}`];
+        const n = `${P} item ${i + 1}`;
+        if (!v("waste_items")) add("error", `${n}: plastic type missing`, pmu);
+        if (v("waste_items") === "other" && !v("notes_other_waste")) add("warn", `${n}: "other" with no description`, pmu);
+        const c = v("number_item_in_pmu");
+        if (c == null) add("error", `${n}: count missing`, pmu);
+        else if (c <= 0) add("error", `${n}: count is ${c}`, pmu);
+        else if (c > C.checks.maxItemCount) add("warn", `${n}: count ${c} is unusually high`, pmu);
+        if (!v("item_size")) add("warn", `${n}: size missing`, pmu);
+        if (!v("how_items_found")) add("warn", `${n}: "how found" missing`, pmu);
+      });
+    }
+    if (a.full_partial_hyperclean === "full" && skipped) add("warn", `Marked a full PMU series but ${skipped} PMU(s) were skipped`);
+    return out;
+  }
+  const counts = (s) => ({
+    errors: s.issues.filter((i) => i.level === "error").length,
+    warns: s.issues.filter((i) => i.level === "warn").length,
+  });
+
+  // ---------- filters / table ----------
+  function fillSiteFilter() {
+    const sel = $("#f-site");
+    const cur = sel.value;
+    const sites = [...new Set(S.surveys.map((s) => s.attr.site).filter(Boolean))].sort();
+    sel.innerHTML = `<option value="">All</option>` + sites.map((x) => `<option>${esc(x)}</option>`).join("");
+    sel.value = cur;
+  }
+  function filtered() {
+    const site = $("#f-site").value, from = $("#f-from").value, to = $("#f-to").value;
+    const flag = $("#f-flag").value, text = $("#f-text").value.trim().toLowerCase();
+    return S.surveys.filter((s) => {
+      const a = s.attr, d = localDate(a.date_time), c = counts(s), qc = a[C.qcFields.status];
+      if (site && a.site !== site) return false;
+      if (from && d < from) return false;
+      if (to && d > to) return false;
+      if (flag === "error" && !c.errors) return false;
+      if (flag === "warn" && !c.errors && !c.warns) return false;
+      if (flag === "clean" && (c.errors || c.warns)) return false;
+      if (flag === "unreviewed" && qc) return false;
+      if ((flag === "needs_fix" || flag === "approved") && qc !== flag) return false;
+      if (text) {
+        const hay = [a.plot_id, a.initials, a.site_conditions, a.additional_notes, a[C.qcFields.notes], s.oid].join(" ").toLowerCase();
+        if (!hay.includes(text)) return false;
+      }
+      return true;
+    });
+  }
+  function rowData(s) {
+    const a = s.attr, c = counts(s);
+    return {
+      date: a.date_time || 0, site: a.site || "", plot: a.plot_id || "", initials: a.initials || "",
+      pmus: C.pmus.filter((p) => a[`${p}_pmu_monitored`] === "yes").length,
+      items: C.pmus.reduce((n, p) => n + s.items[p].length, 0),
+      photos: s.photos.length + C.pmus.reduce((n, p) => n + s.items[p].reduce((m, it) => m + it.photos.length, 0), 0),
+      errors: c.errors, warns: c.warns, qc: a[C.qcFields.status] || "",
+    };
+  }
+  function render() {
+    const list = filtered();
+    const rows = list.map((s) => ({ s, r: rowData(s) }));
+    const { key, desc } = S.sort;
+    rows.sort((x, y) => (x.r[key] > y.r[key] ? 1 : x.r[key] < y.r[key] ? -1 : 0) * (desc ? -1 : 1));
+    document.querySelectorAll("th[data-sort]").forEach((th) => {
+      th.classList.toggle("sorted", th.dataset.sort === key);
+      th.classList.toggle("desc", th.dataset.sort === key && desc);
+    });
+    const pill = (n, cls) => `<span class="pill ${n ? cls : "zero"}">${n}</span>`;
+    $("#survey-table tbody").innerHTML = rows
+      .map(({ s, r }) => `<tr data-oid="${s.oid}" class="${S.selected === s.oid ? "selected" : ""}">
+        <td>${esc(localDateTime(s.attr.date_time).replace("T", " "))}</td><td>${esc(r.site)}</td><td>${esc(r.plot)}</td>
+        <td>${esc(r.initials)}</td><td class="num">${r.pmus}/${C.pmus.length}</td><td class="num">${r.items}</td>
+        <td class="num">${r.photos}</td><td>${pill(r.errors, "err")}</td><td>${pill(r.warns, "warn")}</td>
+        <td>${S.qcOn ? (r.qc ? `<span class="pill ${esc(r.qc)}">${esc(pretty(r.qc))}</span>` : "") : "—"}</td></tr>`)
+      .join("");
+    const withErr = list.filter((s) => counts(s).errors).length;
+    const withWarn = list.filter((s) => !counts(s).errors && counts(s).warns).length;
+    const reviewed = list.filter((s) => s.attr[C.qcFields.status]).length;
+    $("#summary").innerHTML =
+      `<span><b>${list.length}</b> of ${S.surveys.length} surveys</span>` +
+      `<span><b>${withErr}</b> with errors</span><span><b>${withWarn}</b> with warnings only</span>` +
+      `<span><b>${list.length - withErr - withWarn}</b> with no issues</span>` +
+      (S.qcOn ? `<span><b>${reviewed}</b> reviewed</span>` : `<span>Review fields not set up yet</span>`) +
+      (dirtyCount() ? `<span><b>${dirtyCount()}</b> unsaved record(s)</span>` : "");
+    drawMap(list);
+  }
+  document.querySelectorAll("th[data-sort]").forEach((th) =>
+    th.addEventListener("click", () => {
+      const k = th.dataset.sort;
+      S.sort = { key: k, desc: S.sort.key === k ? !S.sort.desc : k === "date" || k === "errors" || k === "warns" };
+      render();
+    }),
+  );
+  ["#f-site", "#f-from", "#f-to", "#f-flag", "#f-text"].forEach((id) => $(id).addEventListener("input", render));
+  $("#survey-table tbody").addEventListener("click", (e) => {
+    const tr = e.target.closest("tr[data-oid]");
+    if (tr) select(Number(tr.dataset.oid), true);
+  });
+  $("#refresh-btn").addEventListener("click", async () => {
+    if (dirtyCount() && !confirm("Reloading discards unsaved edits. Continue?")) return;
+    S.edits = {};
+    await loadData();
+    render();
+    if (S.selected) renderDetail();
+    toast("Data reloaded");
+  });
+  $("#export-btn").addEventListener("click", () => {
+    const lines = [["objectid", "date", "site", "plot", "initials", "level", "pmu", "issue"]];
+    for (const s of filtered())
+      for (const i of s.issues)
+        lines.push([s.oid, localDateTime(s.attr.date_time), s.attr.site, s.attr.plot_id, s.attr.initials, i.level, i.pmu || "", i.msg]);
+    const csv = lines.map((r) => r.map((v) => `"${String(v ?? "").replace(/"/g, '""')}"`).join(",")).join("\n");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+    a.download = `mprove-qc-issues-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+  });
+
+  // ---------- map ----------
+  function initMap() {
+    if (S.view) return;
+    S.gfx = new GraphicsLayer();
+    S.view = new MapView({ container: "map", map: new EsriMap({ basemap: "hybrid", layers: [S.gfx] }), center: [115.2, -8.7], zoom: 11 });
+    S.view.on("click", async (e) => {
+      const hit = await S.view.hitTest(e, { include: [S.gfx] });
+      const g = hit.results[0] && hit.results[0].graphic;
+      if (g) select(g.attributes.oid, false);
+    });
+    S.firstDraw = true;
+  }
+  function colorFor(s) {
+    const c = counts(s), qc = s.attr[C.qcFields.status];
+    if (qc === "approved") return ["#389abd", "#fafbf9"];
+    if (c.errors) return ["#e14a00", "#fafbf9"];
+    if (c.warns) return ["#d9a400", "#20211f"];
+    return ["#fafbf9", "#102e35"];
+  }
+  function drawMap(list) {
+    if (!S.gfx) return;
+    S.gfx.removeAll();
+    const gs = list.filter((s) => s.geom).map((s) => {
+      const [fill, line] = colorFor(s), sel = s.oid === S.selected;
+      return new Graphic({
+        geometry: { type: "point", x: s.geom.x, y: s.geom.y, spatialReference: { wkid: 4326 } },
+        attributes: { oid: s.oid },
+        symbol: { type: "simple-marker", size: sel ? 16 : 10, color: fill, outline: { color: sel ? "#e14a00" : line, width: sel ? 3 : 1.2 } },
+      });
+    });
+    S.gfx.addMany(gs);
+    if (S.firstDraw && gs.length) {
+      S.firstDraw = false;
+      S.view.when(() => S.view.goTo(gs, { animate: false }).catch(() => {}));
+    }
+  }
+
+  // ---------- detail panel ----------
+  function select(oid, zoom) {
+    S.selected = oid;
+    render();
+    renderDetail();
+    const s = S.byOid.get(oid);
+    if (zoom && s && s.geom && S.view) S.view.goTo({ center: [s.geom.x, s.geom.y], zoom: Math.max(S.view.zoom, 16) }).catch(() => {});
+    const tr = document.querySelector(`tr[data-oid="${oid}"]`);
+    if (tr) tr.scrollIntoView({ block: "nearest" });
+  }
+  const editKey = (layerId, oid) => `${layerId}:${oid}`;
+  const dirtyCount = () => Object.keys(S.edits).length;
+  function current(layerId, oid, attr, field) {
+    const e = S.edits[editKey(layerId, oid)];
+    return e && field in e ? e[field] : attr[field];
+  }
+  function hiddenField(f) {
+    return (
+      f.type === "esriFieldTypeOID" || f.type === "esriFieldTypeGlobalID" || SYSTEM.has(f.name) ||
+      C.hiddenFields.includes(f.name) || /(^note_|_note$)/.test(f.name) || QCF.includes(f.name)
+    );
+  }
+  function inputFor(layerId, oid, attr, f, label) {
+    const val = current(layerId, oid, attr, f.name);
+    const changed = S.edits[editKey(layerId, oid)] && f.name in S.edits[editKey(layerId, oid)];
+    const data = `data-layer="${layerId}" data-oid="${oid}" data-field="${esc(f.name)}"`;
+    const base = f.name.replace(new RegExp(`_(${C.pmus.join("|")})$`), "");
+    let ctl;
+    if (C.multiSelect[base]) {
+      const chosen = new Set(String(val || "").split(",").filter(Boolean));
+      const opts = [...C.multiSelect[base], ...[...chosen].filter((c) => !C.multiSelect[base].includes(c))];
+      ctl = `<div class="checks ${changed ? "changed" : ""}" ${data} data-multi="1">${opts
+        .map((o) => `<label><input type="checkbox" value="${esc(o)}" ${chosen.has(o) ? "checked" : ""}/>${esc(pretty(o))}</label>`)
+        .join("")}</div>`;
+      return `<div class="field"><span>${esc(label)}</span>${ctl}</div>`;
+    }
+    if (f.domain && f.domain.codedValues) {
+      ctl = `<select ${data}><option value=""></option>${f.domain.codedValues
+        .map((c) => `<option value="${esc(c.code)}" ${String(c.code) === String(val ?? "") ? "selected" : ""}>${esc(c.name)}</option>`)
+        .join("")}</select>`;
+    } else if (f.type === "esriFieldTypeDate") {
+      ctl = isDateTimeField(f)
+        ? `<input type="datetime-local" ${data} data-kind="datetime" value="${esc(localDateTime(val))}"/>`
+        : `<input type="date" ${data} data-kind="date" value="${esc(localDate(val))}"/>`;
+    } else if (/Integer|Double|Single/.test(f.type)) {
+      ctl = `<input type="number" ${data} data-kind="${/Integer/.test(f.type) ? "int" : "num"}" value="${esc(val ?? "")}"/>`;
+    } else if ((f.length || 0) > 255) {
+      ctl = `<textarea ${data}>${esc(val ?? "")}</textarea>`;
+    } else {
+      ctl = `<input type="text" ${data} value="${esc(val ?? "")}"/>`;
+    }
+    return `<label class="field ${changed ? "changed" : ""}"><span>${esc(label)}</span>${ctl}</label>`;
+  }
+  function photoGrid(layerId, oid, photos, strip) {
+    if (!photos.length) return "";
+    return `<div class="photos">${photos
+      .map((p) => {
+        const cap = pretty((p.keywords || p.name || "").replace(strip || /$^/, ""));
+        return `<figure><img loading="lazy" alt="${esc(cap)}" data-full="${esc(attUrl(layerId, oid, p.id))}" src="${esc(attUrl(layerId, oid, p.id))}"/><figcaption>${esc(cap)}</figcaption></figure>`;
+      })
+      .join("")}</div>`;
+  }
+  const fieldLabel = (f) => {
+    const a = (f.alias || f.name).trim();
+    return a.length > 70 ? pretty(f.name) : a;
+  };
+
+  function renderDetail() {
+    const s = S.byOid.get(S.selected);
+    const el = $("#detail");
+    if (!s) { el.innerHTML = `<p class="empty">Pick a survey on the map or in the table.</p>`; return; }
+    const L = C.surveyLayerId, meta = S.layers[L], a = s.attr;
+    const pmuRe = new RegExp(`_(${C.pmus.join("|")})$`);
+    const surveyFields = meta.fields.filter((f) => !hiddenField(f) && !pmuRe.test(f.name));
+    const c = counts(s);
+
+    let h = `<div class="detail-head"><h2>${esc(a.plot_id || "No plot")} · ${esc(a.site || "")}</h2>
+      <div class="meta">${esc(localDateTime(a.date_time).replace("T", " "))} (${esc(C.timeZone)}) · ${esc(a.initials || "")} · survey #${s.oid}</div>
+      <div class="save-bar"><button class="cta" id="save-btn" ${dirtyCount() ? "" : "disabled"}>Save changes</button>
+      <button class="secondary" id="discard-btn" ${dirtyCount() ? "" : "disabled"}>Discard</button>
+      <span class="dirty">${dirtyCount() ? `${dirtyCount()} record(s) changed` : ""}</span></div></div>`;
+
+    h += `<div class="section"><h3>Automatic checks <span class="tag">${c.errors} errors · ${c.warns} warnings</span></h3><ul class="issues">${
+      s.issues.length
+        ? s.issues.map((i) => `<li class="${i.level}">${esc(i.msg)}</li>`).join("")
+        : `<li class="none">No issues found</li>`
+    }</ul></div>`;
+
+    if (S.qcOn) {
+      const st = current(L, s.oid, a, C.qcFields.status);
+      const rv = a[C.qcFields.reviewer], rd = a[C.qcFields.date];
+      h += `<div class="section"><h3>Review <span class="tag">${st ? esc(pretty(st)) : "Not reviewed"}${rv ? ` by ${esc(rv)}` : ""}${rd ? ` on ${esc(localDate(rd))}` : ""}</span></h3>
+        ${inputFor(L, s.oid, a, meta.fields.find((f) => f.name === C.qcFields.notes), "Review notes")}
+        <div class="save-bar">${C.qcStatuses.map((q) => `<button class="secondary" data-review="${esc(q)}">Mark ${esc(pretty(q))} and save</button>`).join("")}
+        ${st ? `<button class="secondary" data-review="">Clear review</button>` : ""}</div></div>`;
+    } else {
+      h += `<div class="section"><h3>Review</h3><p class="readonly">Review status isn't stored yet. Add hidden questions named ${QCF.map(esc).join(", ")} to the survey (see README) and this panel will let reviewers approve or flag surveys.</p></div>`;
+    }
+
+    h += `<div class="section"><h3>Survey</h3>${surveyFields.map((f) => inputFor(L, s.oid, a, f, fieldLabel(f))).join("")}
+      <table class="readonly"><tr><td>Location</td><td>${s.geom ? `${s.geom.y.toFixed(6)}, ${s.geom.x.toFixed(6)}` : "none"}</td></tr>
+      <tr><td>Submitted</td><td>${esc(localDateTime(a.CreationDate).replace("T", " "))} by ${esc(a.Creator || "public form")}</td></tr>
+      <tr><td>Last edited</td><td>${esc(localDateTime(a.EditDate).replace("T", " "))} by ${esc(a.Editor || "public form")}</td></tr></table>
+      ${photoGrid(L, s.oid, s.photos.filter((p) => !pmuRe.test(p.keywords || "")))}</div>`;
+
+    h += `<div class="section"><h3>PMUs</h3>`;
+    for (const pmu of C.pmus) {
+      const mon = current(L, s.oid, a, `${pmu}_pmu_monitored`);
+      const pf = meta.fields.filter((f) => !hiddenField(f) && f.name.endsWith("_" + pmu));
+      const photos = s.photos.filter((p) => (p.keywords || "").endsWith("_" + pmu));
+      const tid = S.tables[pmu];
+      const items = s.items[pmu];
+      h += `<div class="pmu-block ${mon === "no" ? "skipped" : ""}"><h4><span>${esc(pmu)}</span><span class="tag">${items.length} item record(s) · ${photos.length} photo(s)</span></h4>
+        ${pf.map((f) => inputFor(L, s.oid, a, f, fieldLabel(f))).join("")}
+        ${photoGrid(L, s.oid, photos, new RegExp(`_${pmu}$`))}`;
+      items.forEach((it, i) => {
+        const tf = S.layers[tid].fields.filter((f) => !hiddenField(f));
+        h += `<div class="item"><div class="item-title"><span>Item ${i + 1}</span><span>#${it.oid}</span></div>
+          ${tf.map((f) => inputFor(tid, it.oid, it.attr, f, fieldLabel(f).replace(new RegExp(`\\s*${pmu}$`, "i"), ""))).join("")}
+          ${photoGrid(tid, it.oid, it.photos, new RegExp(`_${pmu}$`))}</div>`;
+      });
+      h += `</div>`;
+    }
+    h += `</div>`;
+    el.innerHTML = h;
+  }
+
+  // Edits: one delegated listener for every input in the panel.
+  function setEdit(layerId, oid, field, value) {
+    const L = Number(layerId), O = Number(oid), k = editKey(L, O);
+    const orig = L === C.surveyLayerId ? S.byOid.get(O).attr : findItem(L, O).attr;
+    const blank = (x) => x == null || x === "";
+    const same = (orig[field] ?? null) === (value ?? null) || (blank(orig[field]) && blank(value));
+    S.edits[k] = S.edits[k] || {};
+    if (same) delete S.edits[k][field]; else S.edits[k][field] = value;
+    if (!Object.keys(S.edits[k]).length) delete S.edits[k];
+  }
+  function findItem(layerId, oid) {
+    for (const s of S.surveys) for (const p of C.pmus) for (const it of s.items[p]) if (it.layerId === layerId && it.oid === oid) return it;
+    throw new Error("Record not found");
+  }
+  $("#detail").addEventListener("change", (e) => {
+    const t = e.target;
+    const host = t.closest("[data-field]");
+    if (!host) return;
+    const { layer, oid, field } = host.dataset;
+    let v;
+    if (host.dataset.multi) {
+      v = [...host.querySelectorAll("input:checked")].map((x) => x.value).join(",") || null;
+    } else if (t.dataset.kind === "datetime") {
+      v = localToUtc(t.value);
+    } else if (t.dataset.kind === "date") {
+      if (!t.value) v = null;
+      else {
+        // Keep the stored time of day; change only the calendar date.
+        const rec = Number(layer) === C.surveyLayerId ? S.byOid.get(Number(oid)).attr : findItem(Number(layer), Number(oid)).attr;
+        const old = rec[field];
+        const newMid = localToUtc(t.value + "T00:00");
+        v = old == null ? newMid : newMid + (old - localToUtc(localDate(old) + "T00:00"));
+      }
+    } else if (t.dataset.kind === "int" || t.dataset.kind === "num") {
+      v = t.value === "" ? null : Number(t.value);
+      if (t.dataset.kind === "int" && v != null) v = Math.round(v);
+    } else {
+      // Survey123 stores blank text answers as "", so clear to "" rather than null.
+      v = t.value;
+    }
+    setEdit(layer, oid, field, v);
+    renderDetail();
+    render();
+  });
+  $("#detail").addEventListener("click", async (e) => {
+    const img = e.target.closest("img[data-full]");
+    if (img) return lightbox(img.dataset.full, img.alt);
+    if (e.target.id === "save-btn") return save();
+    if (e.target.id === "discard-btn") { S.edits = {}; renderDetail(); render(); return; }
+    const rv = e.target.closest("[data-review]");
+    if (rv) {
+      const L = C.surveyLayerId, oid = S.selected;
+      const clear = rv.dataset.review === "";
+      if (clear && !confirm("Clear the review status for this survey?")) return;
+      setEdit(L, oid, C.qcFields.status, clear ? null : rv.dataset.review);
+      if (S.layers[L].fields.some((f) => f.name === C.qcFields.reviewer)) setEdit(L, oid, C.qcFields.reviewer, clear ? null : S.user.username);
+      if (S.layers[L].fields.some((f) => f.name === C.qcFields.date)) setEdit(L, oid, C.qcFields.date, clear ? null : Date.now());
+      await save();
+    }
+  });
+
+  async function save() {
+    if (!dirtyCount()) return;
+    const groups = {};
+    for (const [k, attrs] of Object.entries(S.edits)) {
+      const [lid, oid] = k.split(":").map(Number);
+      (groups[lid] ||= []).push({ attributes: { [S.layers[lid].objectIdField]: oid, ...attrs } });
+    }
+    const edits = Object.entries(groups).map(([id, updates]) => ({ id: Number(id), updates }));
+    const btn = $("#save-btn");
+    if (btn) { btn.disabled = true; btn.textContent = "Saving…"; }
+    try {
+      const r = await esriRequest(`${C.serviceUrl}/applyEdits`, {
+        method: "post", responseType: "json",
+        query: { f: "json", edits: JSON.stringify(edits), rollbackOnFailure: true },
+      });
+      if (r.data.error) throw new Error(r.data.error.message);
+      const failed = (r.data || []).flatMap((l) => (l.updateResults || []).filter((u) => !u.success).map((u) => u.error && u.error.description));
+      if (failed.length) throw new Error(failed.join("; ") || "Some updates failed");
+      for (const [k, attrs] of Object.entries(S.edits)) {
+        const [lid, oid] = k.split(":").map(Number);
+        Object.assign(lid === C.surveyLayerId ? S.byOid.get(oid).attr : findItem(lid, oid).attr, attrs);
+      }
+      const n = dirtyCount();
+      S.edits = {};
+      computeAllIssues();
+      toast(`Saved ${n} record(s)`);
+    } catch (e) {
+      toast(`Save failed: ${e.message}. Your account may not have edit rights on this layer.`, true);
+    }
+    renderDetail();
+    render();
+  }
+
+  // ---------- misc UI ----------
+  function lightbox(src, cap) {
+    const d = document.createElement("div");
+    d.className = "lightbox";
+    d.innerHTML = `<img src="${esc(src)}" alt=""/><div>${esc(cap)}</div>`;
+    d.addEventListener("click", () => d.remove());
+    document.body.appendChild(d);
+  }
+  let toastTimer;
+  function toast(msg, isErr) {
+    const t = $("#toast");
+    t.textContent = msg;
+    t.className = "toast" + (isErr ? " error" : "");
+    t.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => (t.hidden = true), isErr ? 8000 : 3000);
+  }
+  window.addEventListener("beforeunload", (e) => {
+    if (dirtyCount()) { e.preventDefault(); e.returnValue = ""; }
+  });
+
+  // Exposed for debugging in the browser console only.
+  window.qcApp = { S, esriId, start, computeAllIssues };
+  init();
+});

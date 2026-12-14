@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>M-PROVE Data Quality</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://js.arcgis.com/4.34/esri/themes/light/main.css" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">M-PROVE <span>DATA QUALITY</span></div>
+    <div class="filters" id="filters" hidden>
+      <label>Site <select id="f-site"><option value="">All</option></select></label>
+      <label>From <input type="date" id="f-from" /></label>
+      <label>To <input type="date" id="f-to" /></label>
+      <label>Show
+        <select id="f-flag">
+          <option value="">All surveys</option>
+          <option value="error">Has errors</option>
+          <option value="warn">Has errors or warnings</option>
+          <option value="clean">No issues</option>
+          <option value="unreviewed">Not reviewed</option>
+          <option value="needs_fix">Marked needs fix</option>
+          <option value="approved">Approved</option>
+        </select>
+      </label>
+      <input type="search" id="f-text" placeholder="Search plot, initials, notes" />
+    </div>
+    <div class="user" id="user"></div>
+  </header>
+
+  <section id="signin" class="signin" hidden>
+    <h2>SIGN IN TO REVIEW M-PROVE DATA</h2>
+    <p>Use your Adventure Scientists ArcGIS account. You'll see and edit only what your account is allowed to.</p>
+    <button id="signin-btn" class="cta">Sign in with ArcGIS</button>
+    <p class="msg" id="signin-msg"></p>
+  </section>
+
+  <main id="app" class="layout" hidden>
+    <section class="left">
+      <div id="map" class="map"></div>
+      <div class="summary" id="summary"></div>
+      <div class="table-wrap">
+        <table id="survey-table">
+          <thead>
+            <tr>
+              <th data-sort="date">Date</th>
+              <th data-sort="site">Site</th>
+              <th data-sort="plot">Plot</th>
+              <th data-sort="initials">By</th>
+              <th data-sort="pmus">PMUs</th>
+              <th data-sort="items">Items</th>
+              <th data-sort="photos">Photos</th>
+              <th data-sort="errors">Errors</th>
+              <th data-sort="warns">Warnings</th>
+              <th data-sort="qc">Review</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <div class="table-actions">
+        <button id="export-btn" class="secondary">Download issues (CSV)</button>
+        <button id="refresh-btn" class="secondary">Reload data</button>
+      </div>
+    </section>
+    <aside class="right" id="detail">
+      <p class="empty">Pick a survey on the map or in the table.</p>
+    </aside>
+  </main>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <script src="config.js"></script>
+  <script src="https://js.arcgis.com/4.34/init.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
