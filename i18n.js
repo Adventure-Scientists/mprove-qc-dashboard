@@ -80,6 +80,14 @@ window.QC_I18N = (() => {
       i_size_missing: "{item}: size missing",
       i_how_missing: "{item}: \"how found\" missing",
       i_full_skipped: "Marked a full PMU series but {n} PMU(s) were skipped",
+      // editing switch
+      edit_on: "Editing on", edit_off: "Editing off (view only)", edit_turn_on: "Turn on", edit_turn_off: "Turn off",
+      edit_confirm_on: "Turn editing ON for everyone in the M-PROVE QC Reviewers group? They will be able to change survey answers and review status.",
+      edit_confirm_off: "Turn editing OFF for everyone? The dashboard becomes view only until you turn it back on.",
+      edit_now_on: "Editing is on for everyone.", edit_now_off: "Editing is off. The dashboard is view only.",
+      edit_failed: "Couldn't change editing: {error}", edit_not_applied: "ArcGIS accepted the request but the setting didn't change. Try again in a minute.",
+      edit_readonly_note: "Editing is turned off for now, so you can look at the data but not change it.",
+      sum_readonly: "View only",
       // charts tab
       tab_review: "Review data", tab_charts: "Charts",
       ch_note: "Charts use the filters above. A plot's plastic cover is the average of the PMUs monitored in that survey.",
@@ -182,6 +190,14 @@ window.QC_I18N = (() => {
       i_size_missing: "{item}: ukuran tidak diisi",
       i_how_missing: "{item}: \"cara ditemukan\" tidak diisi",
       i_full_skipped: "Ditandai rangkaian PMU lengkap tetapi {n} PMU dilewati",
+      // sakelar pengeditan
+      edit_on: "Pengeditan aktif", edit_off: "Pengeditan nonaktif (hanya lihat)", edit_turn_on: "Aktifkan", edit_turn_off: "Nonaktifkan",
+      edit_confirm_on: "Aktifkan pengeditan untuk semua anggota grup M-PROVE QC Reviewers? Mereka akan dapat mengubah jawaban survei dan status review.",
+      edit_confirm_off: "Nonaktifkan pengeditan untuk semua orang? Dasbor hanya dapat dilihat sampai Anda mengaktifkannya kembali.",
+      edit_now_on: "Pengeditan aktif untuk semua orang.", edit_now_off: "Pengeditan nonaktif. Dasbor hanya dapat dilihat.",
+      edit_failed: "Pengaturan pengeditan tidak dapat diubah: {error}", edit_not_applied: "ArcGIS menerima permintaan tetapi pengaturannya tidak berubah. Coba lagi dalam satu menit.",
+      edit_readonly_note: "Pengeditan sedang dinonaktifkan, jadi Anda dapat melihat data tetapi tidak dapat mengubahnya.",
+      sum_readonly: "Hanya lihat",
       // tab grafik
       tab_review: "Tinjau data", tab_charts: "Grafik",
       ch_note: "Grafik mengikuti filter di atas. Tutupan plastik sebuah plot adalah rata-rata PMU yang dipantau pada survei tersebut.",

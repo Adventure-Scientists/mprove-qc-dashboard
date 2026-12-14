@@ -202,7 +202,7 @@ require([
 
   // ---------- data ----------
   async function loadData() {
-    S.svc = await rest(C.serviceUrl);
+    await readEditState();
     const all = [...(S.svc.layers || []), ...(S.svc.tables || [])];
     await Promise.all(all.map(async (l) => (S.layers[l.id] = await rest(`${C.serviceUrl}/${l.id}`))));
     for (const l of S.svc.tables || []) {
@@ -244,7 +244,53 @@ require([
     });
     computeAllIssues();
     fillSiteFilter();
+    renderEditState();
   }
+
+  // ---------- editing switch ----------
+  // Editing is on when the QC view allows updates. That's enforced by ArcGIS, so the
+  // read-only page below is a courtesy: a stale page's saves would be refused anyway.
+  const ADMIN_URL = C.serviceUrl.replace("/rest/services/", "/rest/admin/services/");
+  const EDIT_CAPS = "Query,Update,Editing", READ_CAPS = "Query";
+  async function readEditState() {
+    S.svc = await rest(C.serviceUrl, { _: Date.now() });
+    const lyr = await rest(`${C.serviceUrl}/${C.surveyLayerId}`, { _: Date.now() });
+    S.canEdit = /Update/.test(S.svc.capabilities || "") && /Update/.test(lyr.capabilities || "");
+  }
+  const isEditAdmin = () => !!S.user && (C.editAdmins || []).includes(S.user.username);
+  function renderEditState() {
+    const el = $("#edit-state");
+    if (!S.svc) { el.hidden = true; return; }
+    el.hidden = false;
+    el.className = "edit-state " + (S.canEdit ? "on" : "off");
+    el.innerHTML = `<span>${esc(t(S.canEdit ? "edit_on" : "edit_off"))}</span>` +
+      (isEditAdmin() ? `<button type="button" id="edit-switch">${esc(t(S.canEdit ? "edit_turn_off" : "edit_turn_on"))}</button>` : "");
+  }
+  $("#edit-state").addEventListener("click", async (e) => {
+    if (e.target.id !== "edit-switch") return;
+    const turnOn = !S.canEdit;
+    if (!turnOn && dirtyCount() && !confirm(t("confirm_reload"))) return;
+    if (!confirm(t(turnOn ? "edit_confirm_on" : "edit_confirm_off"))) return;
+    e.target.disabled = true;
+    try {
+      const r = await esriRequest(`${ADMIN_URL}/updateDefinition`, {
+        method: "post", responseType: "json",
+        query: { f: "json", async: false, updateDefinition: JSON.stringify({ capabilities: turnOn ? EDIT_CAPS : READ_CAPS }) },
+      });
+      if (r.data && r.data.error) throw new Error(r.data.error.message || "Request failed");
+      if (r.data && r.data.success === false) throw new Error("ArcGIS refused the change");
+      if (!turnOn) S.edits = {};
+      await readEditState();
+      if (S.canEdit !== turnOn) throw new Error(t("edit_not_applied"));
+      toast(t(turnOn ? "edit_now_on" : "edit_now_off"));
+    } catch (err) {
+      toast(t("edit_failed", { error: err.message }), true);
+      try { await readEditState(); } catch (e2) { /* keep last known state */ }
+    }
+    renderEditState();
+    render();
+    renderDetail();
+  });
 
   // ---------- automatic checks ----------
   function siteCenters() {
@@ -402,7 +448,8 @@ require([
       `<span>${t("sum_err", { n: withErr })}</span><span>${t("sum_warn", { n: withWarn })}</span>` +
       `<span>${t("sum_clean", { n: list.length - withErr - withWarn })}</span>` +
       `<span>${S.qcOn ? t("sum_reviewed", { n: reviewed }) : t("sum_no_qc")}</span>` +
-      (dirtyCount() ? `<span>${t("sum_unsaved", { n: dirtyCount() })}</span>` : "");
+      (dirtyCount() ? `<span>${t("sum_unsaved", { n: dirtyCount() })}</span>` : "") +
+      (S.canEdit ? "" : `<span>${esc(t("sum_readonly"))}</span>`);
     drawMap(list);
   }
   document.querySelectorAll("th[data-sort]").forEach((th) =>
@@ -611,6 +658,11 @@ require([
     }
     h += `</div>`;
     el.innerHTML = h;
+    if (!S.canEdit) {
+      el.querySelectorAll("input, select, textarea").forEach((x) => (x.disabled = true));
+      el.querySelectorAll("#save-btn, #discard-btn, [data-review], .dirty").forEach((x) => x.remove());
+      el.querySelector(".detail-head").insertAdjacentHTML("beforeend", `<p class="readonly-note">${esc(t("edit_readonly_note"))}</p>`);
+    }
   }
 
   // Edits: one delegated listener for every input in the panel.
@@ -675,7 +727,7 @@ require([
   });
 
   async function save() {
-    if (!dirtyCount()) return;
+    if (!dirtyCount() || !S.canEdit) return;
     const groups = {};
     for (const [k, attrs] of Object.entries(S.edits)) {
       const [lid, oid] = k.split(":").map(Number);
@@ -736,6 +788,7 @@ require([
   I.onChange((lang) => {
     intl.setLocale(lang);
     renderUser();
+    renderEditState();
     if (S.signinMsg) $("#signin-msg").textContent = S.signinMsg();
     if (!S.surveys.length) return;
     fillSiteFilter();

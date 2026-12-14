@@ -36,6 +36,11 @@ window.QC_CONFIG = {
     reference: ["north_photo_reference", "east_photo_reference", "south_photo_reference", "west_photo_reference"],
   },
 
+  // Editing switch. Editing is on when the QC view allows updates; the switch in the top
+  // bar turns the view's "Update" capability on or off for everyone. Only these
+  // usernames see the switch (changing the view also needs an org admin or its owner).
+  editAdmins: ["rjones_advsci"],
+
   // Review fields on the survey layer. The review panel turns on once these exist
   // (add them to the XLSForm as hidden questions so republishing keeps them).
   qcFields: { status: "qc_status", notes: "qc_notes", reviewer: "qc_reviewer", date: "qc_date" },

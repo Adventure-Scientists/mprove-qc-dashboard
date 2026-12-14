@@ -23,6 +23,12 @@ What it does:
 - English / Bahasa Indonesia switch in the top bar. The choice is remembered in
   that browser. Questions and answer choices use the survey's own wording in each
   language (from `form-labels.js`); everything else is in `i18n.js`.
+- An **editing switch** in the top bar. Everyone sees whether editing is on or off;
+  only usernames in `editAdmins` (config.js) see the button. It sets the QC view's
+  capabilities to `Query,Update,Editing` (on) or `Query` (off) through the admin
+  `updateDefinition` endpoint, so ArcGIS itself refuses edits when it's off; the page
+  also turns read-only. Owners and org admins can still edit through ArcGIS when it's
+  off. Survey123 submissions go to the source service and aren't affected.
 - A **Charts** tab (`charts.js`, link straight to it with `#charts`), drawn from the
   same filtered surveys: monitoring progress per plot and week (with overdue
   plots against the 2-week / monthly schedule), the pollution gradient by site and

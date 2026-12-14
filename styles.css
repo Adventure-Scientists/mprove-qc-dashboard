@@ -203,3 +203,12 @@ svg.line { width: 100%; height: auto; max-width: 820px; }
 @media (max-width: 1000px) {
   .gr { grid-template-columns: 1fr; }
 }
+
+/* ---------- editing switch ---------- */
+.edit-state { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; margin-left: auto; padding: 3px 4px 3px 10px; border-radius: 4px; }
+.edit-state.on { background: var(--aqua); color: var(--charcoal); }
+.edit-state.off { border: 1px solid var(--snow); color: var(--snow); }
+.edit-state button { background: var(--snow); color: var(--charcoal); border: 0; border-radius: 3px; padding: 2px 8px; font-size: 12px; font-weight: 600; cursor: pointer; }
+.edit-state:not([hidden]) + .lang { margin-left: 0; }
+.readonly-note { margin: 8px 0 0; font-size: 12px; padding: 6px 8px; background: #f1f3f2; border-radius: 4px; }
+.field input:disabled, .field select:disabled, .field textarea:disabled { background: #f6f7f6; color: var(--charcoal); }
