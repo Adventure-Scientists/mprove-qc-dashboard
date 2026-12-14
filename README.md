@@ -23,6 +23,13 @@ What it does:
 - English / Bahasa Indonesia switch in the top bar. The choice is remembered in
   that browser. Questions and answer choices use the survey's own wording in each
   language (from `form-labels.js`); everything else is in `i18n.js`.
+- A **Charts** tab (`charts.js`, link straight to it with `#charts`), drawn from the
+  same filtered surveys: monitoring progress per plot and week (with overdue
+  plots against the 2-week / monthly schedule), the pollution gradient by site and
+  zone, plastic cover over time in the HyperClean plots, and plastic type, how items
+  were found and item size. Each chart has a table view. Plot lists, HyperClean
+  groups, the visit schedule and the PMU target come from the study design doc and
+  live in `config.js`.
 
 It never deletes records. Edits go through `applyEdits` as updates only.
 

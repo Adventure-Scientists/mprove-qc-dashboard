@@ -172,10 +172,32 @@ require([
       $("#signin-btn").disabled = true;
       return;
     }
-    $("#app").hidden = false;
     $("#filters").hidden = false;
-    initMap();
+    $("#tabs").hidden = false;
+    showTab(S.tab);
+  }
+
+  // ---------- tabs: review data / charts ----------
+  S.tab = location.hash === "#charts" ? "charts" : "review";
+  function showTab(tab) {
+    S.tab = tab;
+    $("#app").hidden = tab !== "review";
+    $("#charts").hidden = tab !== "charts";
+    document.querySelectorAll("[data-tab]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === tab)));
+    history.replaceState(null, "", tab === "charts" ? "#charts" : location.pathname + location.search);
+    if (tab === "review") initMap();
     render();
+  }
+  $("#tabs").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-tab]");
+    if (b && b.dataset.tab !== S.tab) showTab(b.dataset.tab);
+  });
+  function renderCharts(list) {
+    if (S.tab !== "charts" || !window.QC_CHARTS) return;
+    window.QC_CHARTS.render(list, {
+      C, t, esc, localDate, choiceName, FL, lang: I.lang,
+      filters: { site: $("#f-site").value, from: $("#f-from").value, to: $("#f-to").value },
+    });
   }
 
   // ---------- data ----------
@@ -356,6 +378,7 @@ require([
   }
   function render() {
     const list = filtered();
+    renderCharts(list);
     const rows = list.map((s) => ({ s, r: rowData(s) }));
     const { key, desc } = S.sort;
     rows.sort((x, y) => (x.r[key] > y.r[key] ? 1 : x.r[key] < y.r[key] ? -1 : 0) * (desc ? -1 : 1));

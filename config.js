@@ -45,6 +45,39 @@ window.QC_CONFIG = {
   // Benoa Bay sites). Points outside it are still drawn; points at 0,0 are not.
   projectArea: { xmin: 115.05, ymin: -8.85, xmax: 115.4, ymax: -8.6 },
 
+  // ---------- Charts tab (study design: "M-PROVE Final Design Architecture", Nov 2026) ----------
+  // Site names and the design's Zone 1 pollution labels (July 2026 site validation).
+  sites: [
+    { code: "MLP", name: "Mangrove Last Point", level: "high" },
+    { code: "PPN", name: "Pura Prapat Nunggal", level: "medium" },
+    { code: "BL", name: "Batu Lumbang", level: "low" },
+  ],
+  // The 68 plot IDs (Appendix C): per site and zone, 3 Rhizophora + 3 Sonneratia
+  // comprehensive plots and 1 lean plot. Rhizophora is RA, except Mangrove Last Point
+  // Zone 1, which is RM with 8 plots (P4 = extra HyperClean plot, P5–P8 = controls).
+  studyPlots: (() => {
+    const out = [];
+    for (const site of ["MLP", "PPN", "BL"])
+      for (const z of [1, 2, 3]) {
+        const hc = site === "MLP" && z === 1;
+        for (let p = 1; p <= (hc ? 8 : 3); p++) out.push(`${site}_${hc ? "RM" : "RA"}_Z${z}_P${p}`);
+        for (let p = 1; p <= 3; p++) out.push(`${site}_SA_Z${z}_P${p}`);
+        out.push(`${site}_LEAN_Z${z}`);
+      }
+    return out;
+  })(),
+  // HyperClean experiment, Mangrove Last Point Zone 1. Baseline Dec 9–10, first cleanup Dec 11.
+  hyperclean: {
+    start: "2026-12-11",
+    rhizTreatment: ["MLP_RM_Z1_P1", "MLP_RM_Z1_P2", "MLP_RM_Z1_P3", "MLP_RM_Z1_P4"],
+    rhizControl: ["MLP_RM_Z1_P5", "MLP_RM_Z1_P6", "MLP_RM_Z1_P7", "MLP_RM_Z1_P8"],
+    sonnTreatment: ["MLP_SA_Z1_P1", "MLP_SA_Z1_P2", "MLP_SA_Z1_P3"],
+  },
+  // Plastic monitoring schedule: every 2 weeks at Mangrove Last Point Zone 1, monthly elsewhere.
+  visitDays: { MLP_Z1: 14, other: 31 },
+  // Planned PMU observations, Nov 2026 – Aug 2027 (design doc, Table 4).
+  pmuTarget: 3900,
+
   // Automatic check thresholds.
   checks: {
     earliestDate: "2026-11-01",

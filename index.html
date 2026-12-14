@@ -12,6 +12,10 @@
 <body>
   <header class="topbar">
     <div class="brand">M-PROVE <span data-i18n="brand_sub">DATA QUALITY</span></div>
+    <nav class="tabs" id="tabs" role="tablist" hidden>
+      <button type="button" role="tab" data-tab="review" data-i18n="tab_review">Review data</button>
+      <button type="button" role="tab" data-tab="charts" data-i18n="tab_charts">Charts</button>
+    </nav>
     <div class="filters" id="filters" hidden>
       <label><span data-i18n="f_site">Site</span> <select id="f-site"><option value="" data-i18n="f_all">All</option></select></label>
       <label><span data-i18n="f_from">From</span> <input type="date" id="f-from" /></label>
@@ -76,12 +80,39 @@
     </aside>
   </main>
 
+  <main id="charts" class="charts" hidden>
+    <div class="charts-note" data-i18n="ch_note">Charts use the filters above. Plot plastic cover is the average of the PMUs monitored in that survey.</div>
+    <div class="tiles" id="ch-tiles"></div>
+    <section class="card" data-chart="progress">
+      <header><h2 data-i18n="ch_progress_h">MONITORING PROGRESS</h2><button type="button" class="secondary tbl-btn" data-i18n="ch_table">Show table</button></header>
+      <p class="sub" data-i18n="ch_progress_sub">One row per plot, one column per week. Mangrove Last Point Zone 1 is due every 2 weeks; other plots monthly.</p>
+      <div class="chart-body"></div><div class="chart-table" hidden></div>
+    </section>
+    <section class="card" data-chart="gradient">
+      <header><h2 data-i18n="ch_gradient_h">POLLUTION GRADIENT</h2><button type="button" class="secondary tbl-btn" data-i18n="ch_table">Show table</button></header>
+      <p class="sub" data-i18n="ch_gradient_sub">Average plastic cover by site and zone, and every plot as a dot. These show patterns, not causes: pollution and cleanup history overlap across sites.</p>
+      <div class="chart-body"></div><div class="chart-table" hidden></div>
+    </section>
+    <section class="card" data-chart="hyperclean">
+      <header><h2 data-i18n="ch_hc_h">HYPERCLEAN EXPERIMENT</h2><button type="button" class="secondary tbl-btn" data-i18n="ch_table">Show table</button></header>
+      <p class="sub" data-i18n="ch_hc_sub">Mangrove Last Point Zone 1. Average plastic cover per survey day: 4 cleaned and 4 uncleaned Rhizophora plots, and 3 cleaned Sonneratia plots (no uncleaned Sonneratia plots exist).</p>
+      <div class="chart-body"></div><div class="chart-table" hidden></div>
+    </section>
+    <section class="card" data-chart="composition">
+      <header><h2 data-i18n="ch_comp_h">WHAT THE PLASTIC IS</h2><button type="button" class="secondary tbl-btn" data-i18n="ch_table">Show table</button></header>
+      <p class="sub" data-i18n="ch_comp_sub">Shares within each column, so sites with more surveys don't dominate.</p>
+      <div class="chart-body"></div><div class="chart-table" hidden></div>
+    </section>
+  </main>
+
+  <div id="tip" class="tip" hidden></div>
   <div id="toast" class="toast" hidden></div>
 
   <script src="config.js"></script>
   <script src="form-labels.js"></script>
   <script src="i18n.js"></script>
   <script src="https://js.arcgis.com/4.34/init.js"></script>
+  <script src="charts.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
