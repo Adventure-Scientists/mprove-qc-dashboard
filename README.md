@@ -48,7 +48,10 @@ it's safe to commit.
 - View: "M-PROVE QC view" (item `38bcf6acd09849a9b093f3179bacced5`, owned by
   mapping_AdvSciAdmin): Query + attribute-only Update, no add or delete.
 - Group: "M-PROVE QC Reviewers" (`d68814ad85cd476d8cd2d666ec8b9c51`), invitation only,
-  visible to members only. Only owner and managers can add content.
+  visible to members only, open to accounts from any ArcGIS organization (outside
+  accounts must accept the invitation). Only owner and managers can add content.
+  Partner instructions (Bahasa Indonesia + English) are on the Notion page
+  "M-PROVE Data Dashboard" under Projects / 2026-2028 M-PROVE (Mangroves).
   Members so far: rjones_advsci (owner), mapping_AdvSciAdmin (manager).
 - The view is shared with the group. Only an item's owner can share it to a group,
   so mapping_AdvSciAdmin (the view's owner) had to be a group manager to add it.
