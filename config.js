@@ -76,6 +76,9 @@ window.QC_CONFIG = {
     rhizControl: ["MLP_RM_Z1_P5", "MLP_RM_Z1_P6", "MLP_RM_Z1_P7", "MLP_RM_Z1_P8"],
     sonnTreatment: ["MLP_SA_Z1_P1", "MLP_SA_Z1_P2", "MLP_SA_Z1_P3"],
   },
+  // The progress chart starts here (routine plastic monitoring, "PLAS", runs Dec 2026 – Nov 2027).
+  // Leaves out survey #1 (Nov 25), thought to be a test record.
+  monitoringStart: "2026-12-01",
   // Plastic monitoring schedule: every 2 weeks at Mangrove Last Point Zone 1, monthly elsewhere.
   visitDays: { MLP_Z1: 14, other: 31 },
   // Planned PMU observations, Nov 2026 – Aug 2027 (design doc, Table 4).

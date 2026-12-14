@@ -64,9 +64,11 @@ window.QC_CHARTS = (() => {
   // ---------- 1. monitoring progress ----------
   function progress(list) {
     const C = X.C;
+    if (C.monitoringStart) list = list.filter((s) => day(s) >= C.monitoringStart);
     const endDay = X.filters.to || X.localDate(Date.now());
     const days = list.map(day).filter(Boolean).sort();
-    const startDay = X.filters.from || days[0];
+    const from = [X.filters.from, C.monitoringStart].filter(Boolean).sort().pop();
+    const startDay = from || days[0];
     if (!startDay) return { html: `<p class="empty">${esc(t("ch_empty"))}</p>`, table: null };
     const monday = (d) => { const n = dayNum(d); return n - ((new Date(n * 864e5).getUTCDay() + 6) % 7); };
     const w0 = monday(startDay), w1 = monday(endDay);
@@ -91,8 +93,9 @@ window.QC_CHARTS = (() => {
     h += `<div></div>`;
     let lastMonth = "";
     for (const w of weeks) {
-      const m = numDay(w).slice(0, 7);
-      const label = m !== lastMonth ? new Date(w * 864e5).toLocaleDateString(X.lang === "id" ? "id-ID" : "en-US", { month: "short", timeZone: "UTC" }) : "";
+      const mid = w + 3; // label each week by its Thursday, so a week starting Nov 30 reads as December
+      const m = numDay(mid).slice(0, 7);
+      const label = m !== lastMonth ? new Date(mid * 864e5).toLocaleDateString(X.lang === "id" ? "id-ID" : "en-US", { month: "short", timeZone: "UTC" }) : "";
       lastMonth = m;
       h += `<div class="pg-month">${esc(label)}</div>`;
     }
@@ -125,7 +128,7 @@ window.QC_CHARTS = (() => {
     }
     h += `</div></div>`;
     h += legend([[COL.rhiz, t("pg_full"), "sq"], ["#b9dcea", t("pg_part"), "sq"], ["#f1f3f2", t("pg_nov"), "sq"]]);
-    h += `<p class="foot">${esc(t("pg_foot", { date: endDay }))}</p>`;
+    h += `<p class="foot">${esc(t("pg_foot", { date: endDay, start: startDay }))}</p>`;
     return {
       html: h,
       table: [[t("tb_plot"), t("tb_site"), t("tb_zone"), t("tb_type"), t("tb_surveys"), t("tb_pmus"), t("tb_last"), t("tb_days"), t("tb_due")], rows],
