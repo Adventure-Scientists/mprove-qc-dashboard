@@ -208,11 +208,11 @@ window.QC_CHARTS = (() => {
     for (const s of list) {
       const g = groups.find((g) => g.ids.includes(s.attr.plot_id));
       const v = surveyCover(s), d = day(s);
-      if (g && v != null && d) obs.push({ g: g.key, id: s.attr.plot_id, d, n: dayNum(d), v });
+      if (g && v != null && d && (!HC.baseline || d >= HC.baseline)) obs.push({ g: g.key, id: s.attr.plot_id, d, n: dayNum(d), v });
     }
     if (!obs.length) return { html: `<p class="empty">${esc(t("hc_empty"))}</p>`, table: null };
     const startN = dayNum(HC.start);
-    let lo = Math.min(...obs.map((o) => o.n), startN - 1), hi = Math.max(...obs.map((o) => o.n), startN + 1);
+    const lo = Math.min(...obs.map((o) => o.n), startN), hi = Math.max(...obs.map((o) => o.n), startN, lo + 1);
     const W = 680, H = 300, L = 44, R = 150, T = 24, B = 34;
     const max = niceMax(Math.max(...obs.map((o) => o.v)));
     const x = (n) => L + ((n - lo) / (hi - lo)) * (W - L - R);
@@ -223,7 +223,7 @@ window.QC_CHARTS = (() => {
     }
     const span = hi - lo, step = span > 120 ? 30 : span > 40 ? 14 : span > 14 ? 7 : span > 6 ? 2 : 1;
     for (let n = lo; n <= hi; n += step)
-      svg += `<text x="${x(n)}" y="${H - B + 18}" class="tick" text-anchor="middle">${esc(new Date(n * 864e5).toLocaleDateString(X.lang === "id" ? "id-ID" : "en-US", { month: "short", day: "numeric", timeZone: "UTC" }))}</text>`;
+      svg += `<text x="${x(n)}" y="${H - B + 18}" class="tick" text-anchor="${n === lo ? "start" : n + step > hi ? "end" : "middle"}">${esc(new Date(n * 864e5).toLocaleDateString(X.lang === "id" ? "id-ID" : "en-US", { month: "short", day: "numeric", timeZone: "UTC" }))}</text>`;
     // reference line: first cleanup
     svg += `<line x1="${x(startN)}" x2="${x(startN)}" y1="${T - 8}" y2="${H - B}" stroke="${COL.ink2}" stroke-width="1.5" stroke-dasharray="6 4"/>`;
     svg += `<text x="${x(startN) + 6}" y="${T - 10}" class="ref">${esc(t("hc_start", { date: HC.start }))}</text>`;
@@ -235,12 +235,18 @@ window.QC_CHARTS = (() => {
     const rows = [];
     const ends = [];
     for (const g of groups) {
+      // Per day: average each plot's surveys first, so a plot surveyed twice counts once.
       const byDay = new Map();
       for (const o of obs.filter((o) => o.g === g.key)) {
-        if (!byDay.has(o.n)) byDay.set(o.n, []);
-        byDay.get(o.n).push(o.v);
+        if (!byDay.has(o.n)) byDay.set(o.n, new Map());
+        const plots = byDay.get(o.n);
+        if (!plots.has(o.id)) plots.set(o.id, []);
+        plots.get(o.id).push(o.v);
       }
-      const pts = [...byDay].sort((a, b) => a[0] - b[0]).map(([n, vs]) => ({ n, v: mean(vs), k: vs.length }));
+      const pts = [...byDay].sort((a, b) => a[0] - b[0]).map(([n, plots]) => {
+        const vs = [...plots.values()].map(mean);
+        return { n, v: mean(vs), k: vs.length };
+      });
       if (!pts.length) continue;
       svg += `<polyline fill="none" stroke="${g.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" points="${pts.map((p) => `${x(p.n)},${y(p.v)}`).join(" ")}"/>`;
       for (const p of pts) {
@@ -260,7 +266,7 @@ window.QC_CHARTS = (() => {
       svg += `<line x1="${e.x + 6}" y1="${e.y}" x2="${lx - 4}" y2="${ly - 4}" stroke="${COL.grid}"/><text x="${lx}" y="${ly}" class="lab">${esc(e.label)}</text>`;
     }
     svg += `</svg>`;
-    const h = `${svg}${legend(groups.map((g) => [g.color, t("hc_" + g.key), "line"]))}<p class="foot">${esc(t("hc_foot"))}</p>`;
+    const h = `${svg}${legend(groups.map((g) => [g.color, t("hc_" + g.key), "line"]))}<p class="foot">${esc(t("hc_foot", { date: HC.baseline }))}</p>`;
     return { html: h, table: [[t("tb_group"), t("tb_date"), t("tb_plots"), t("tb_cover")], rows] };
   }
 
@@ -367,6 +373,7 @@ window.QC_CHARTS = (() => {
     tip().textContent = el.dataset.tip;
     tip().hidden = false;
   });
+  document.addEventListener("scroll", () => (tip().hidden = true), true);
   document.addEventListener("mousemove", (e) => {
     const el = tip();
     if (el.hidden) return;

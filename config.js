@@ -67,7 +67,10 @@ window.QC_CONFIG = {
     return out;
   })(),
   // HyperClean experiment, Mangrove Last Point Zone 1. Baseline Dec 9–10, first cleanup Dec 11.
+  // The chart starts at the baseline; earlier surveys of these plots are left out of it.
+  // Baseline was surveyed on Dec 8 (the design doc's backup date for Dec 9–10).
   hyperclean: {
+    baseline: "2026-12-08",
     start: "2026-12-11",
     rhizTreatment: ["MLP_RM_Z1_P1", "MLP_RM_Z1_P2", "MLP_RM_Z1_P3", "MLP_RM_Z1_P4"],
     rhizControl: ["MLP_RM_Z1_P5", "MLP_RM_Z1_P6", "MLP_RM_Z1_P7", "MLP_RM_Z1_P8"],
