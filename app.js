@@ -13,8 +13,11 @@ require([
   "esri/views/MapView",
   "esri/layers/GraphicsLayer",
   "esri/Graphic",
-], (esriConfig, OAuthInfo, esriId, Portal, esriRequest, EsriMap, MapView, GraphicsLayer, Graphic) => {
+  "esri/intl",
+], (esriConfig, OAuthInfo, esriId, Portal, esriRequest, EsriMap, MapView, GraphicsLayer, Graphic, intl) => {
   const C = window.QC_CONFIG;
+  const I = window.QC_I18N, t = I.t;
+  const FL = window.QC_FORM_LABELS || { fields: {}, choices: {} };
   const SHARING = C.portalUrl + "/sharing";
   const SYSTEM = new Set(["CreationDate", "Creator", "EditDate", "Editor", "parentglobalid"]);
   const QCF = Object.values(C.qcFields);
@@ -43,6 +46,14 @@ require([
       .replace(/^under_/, "under ")
       .replace(/(\d)_(\d)/g, "$1–$2")
       .replace(/_/g, " ");
+
+  // ---------- wording in the chosen language ----------
+  const PMU_SUFFIX = new RegExp(`_(${C.pmus.join("|")})$`);
+  const pmuName = (p) => t("pmu_" + p);
+  const statusName = (q) => (I.has("status_" + q) ? t("status_" + q) : pretty(q));
+  const photoName = (k) => (I.has("photo_" + k) ? t("photo_" + k) : pretty(k));
+  const fromForm = (entry) => entry && (entry[I.lang] || entry.en);
+  const choiceName = (field, code, fallback) => fromForm((FL.choices[field] || {})[code]) || fallback;
 
   // ---------- time zone helpers ----------
   const dtf = new Intl.DateTimeFormat("en-CA", {
@@ -127,26 +138,29 @@ require([
       await esriId.checkSignInStatus(SHARING);
       await start();
     } catch (e) {
-      showSignin(C.appId ? "" : "This copy of the app has no OAuth client ID yet. Set appId in config.js (see README).");
+      showSignin(C.appId ? null : () => t("signin_no_app"));
     }
   }
+  // msg is a function so the message can be redrawn in another language.
   function showSignin(msg) {
+    S.signinMsg = msg;
     $("#signin").hidden = false;
     $("#app").hidden = true;
-    $("#signin-msg").textContent = msg || "";
+    $("#signin-msg").textContent = msg ? msg() : "";
     $("#signin-btn").disabled = !C.appId;
   }
   $("#signin-btn").addEventListener("click", () => {
-    esriId.getCredential(SHARING).then(start).catch((e) => showSignin(e.message));
+    esriId.getCredential(SHARING).then(start).catch((e) => showSignin(() => e.message));
   });
 
   async function start() {
     const portal = new Portal({ url: C.portalUrl, authMode: "immediate" });
     await portal.load();
     S.user = portal.user;
-    $("#user").innerHTML = `<span>${esc(S.user.fullName || S.user.username)}</span><button id="signout">Sign out</button>`;
-    $("#signout").addEventListener("click", () => {
-      if (dirtyCount() && !confirm("You have unsaved edits. Sign out anyway?")) return;
+    renderUser();
+    $("#user").addEventListener("click", (e) => {
+      if (e.target.id !== "signout") return;
+      if (dirtyCount() && !confirm(t("confirm_signout"))) return;
       esriId.destroyCredentials();
       location.reload();
     });
@@ -154,10 +168,7 @@ require([
     try {
       await loadData();
     } catch (e) {
-      showSignin(
-        `Signed in as ${S.user.username}, but the survey data couldn't be read:\n${e.message}\n\n` +
-          "Your account may not be in the group the QC view is shared with. Ask a mapping admin to add you.",
-      );
+      showSignin(() => t("signin_no_data", { user: S.user.username, error: e.message }));
       $("#signin-btn").disabled = true;
       return;
     }
@@ -240,24 +251,26 @@ require([
   }
   function issuesFor(s, centers, dupOids) {
     const a = s.attr, out = [];
-    const add = (level, msg, pmu) => out.push({ level, msg, pmu });
+    // text() builds the message in whichever language is chosen when it's shown.
+    const add = (level, key, vars = {}, pmu) =>
+      out.push({ level, pmu, text: () => t(key, typeof vars === "function" ? vars() : vars) });
     const now = Date.now();
     const earliest = localToUtc(C.checks.earliestDate + "T00:00");
 
-    if (!a.site) add("error", "Site is missing");
-    if (!a.plot_id) add("error", "Plot is missing");
-    else if (a.site && !String(a.plot_id).startsWith(a.site + "_")) add("error", `Plot ${a.plot_id} doesn't belong to site ${a.site}`);
-    if (a.date_time == null) add("error", "Survey date is missing");
-    else if (a.date_time > now + 864e5) add("error", "Survey date is in the future");
-    else if (a.date_time < earliest) add("warn", `Survey date is before ${C.checks.earliestDate}`);
+    if (!a.site) add("error", "i_site_missing");
+    if (!a.plot_id) add("error", "i_plot_missing");
+    else if (a.site && !String(a.plot_id).startsWith(a.site + "_")) add("error", "i_plot_site", { plot: a.plot_id, site: a.site });
+    if (a.date_time == null) add("error", "i_date_missing");
+    else if (a.date_time > now + 864e5) add("error", "i_date_future");
+    else if (a.date_time < earliest) add("warn", "i_date_early", { date: C.checks.earliestDate });
     if (a.date_plot_last_cleaned != null && a.date_time != null && a.date_plot_last_cleaned > a.date_time)
-      add("error", "Plot last cleaned after the survey date");
-    if (!s.geom || (s.geom.x === 0 && s.geom.y === 0)) add("error", "No location recorded");
+      add("error", "i_cleaned_after");
+    if (!s.geom || (s.geom.x === 0 && s.geom.y === 0)) add("error", "i_no_location");
     else if (a.site && centers[a.site]) {
       const d = km(s.geom, centers[a.site]);
-      if (d > C.checks.siteRadiusKm) add("warn", `Location is ${d.toFixed(1)} km from the other ${a.site} surveys`);
+      if (d > C.checks.siteRadiusKm) add("warn", "i_far", { km: d.toFixed(1), site: a.site });
     }
-    if (dupOids.length) add("warn", `Same plot and day as survey #${dupOids.join(", #")}`);
+    if (dupOids.length) add("warn", "i_dup", { list: "#" + dupOids.join(", #") });
 
     const kw = new Set(s.photos.map((p) => p.keywords));
     let skipped = 0;
@@ -265,35 +278,37 @@ require([
       const mon = a[`${pmu}_pmu_monitored`];
       const cov = a[`plastic_coverage_percent_${pmu}`];
       const items = s.items[pmu];
-      const P = pmu[0].toUpperCase() + pmu.slice(1);
-      if (mon == null || mon === "") { add("error", `${P} PMU: not answered whether it was monitored`, pmu); continue; }
+      const P = () => ({ pmu: pmuName(pmu) });
+      const PV = (extra) => () => ({ pmu: pmuName(pmu), ...extra });
+      if (mon == null || mon === "") { add("error", "i_mon_missing", P, pmu); continue; }
       if (mon === "no") {
         skipped++;
-        if (!a[`pmu_skip_reason_${pmu}`]) add("warn", `${P} PMU skipped with no reason given`, pmu);
-        if (items.length) add("error", `${P} PMU marked not monitored but has ${items.length} item record(s)`, pmu);
+        if (!a[`pmu_skip_reason_${pmu}`]) add("warn", "i_skip_reason", P, pmu);
+        if (items.length) add("error", "i_skip_items", PV({ n: items.length }), pmu);
         continue;
       }
-      if (cov == null) add("warn", `${P} PMU: plastic coverage % missing`, pmu);
-      else if (cov < 0 || cov > 100) add("error", `${P} PMU: coverage ${cov}% is outside 0–100`, pmu);
-      else if (cov > 0 && !items.length) add("warn", `${P} PMU: coverage ${cov}% but no items recorded`, pmu);
-      else if (cov === 0 && items.length) add("warn", `${P} PMU: ${items.length} item record(s) but coverage 0%`, pmu);
+      if (cov == null) add("warn", "i_cov_missing", P, pmu);
+      else if (cov < 0 || cov > 100) add("error", "i_cov_range", PV({ cov }), pmu);
+      else if (cov > 0 && !items.length) add("warn", "i_cov_no_items", PV({ cov }), pmu);
+      else if (cov === 0 && items.length) add("warn", "i_items_no_cov", PV({ n: items.length }), pmu);
       const expected = [...C.expectedPhotos.all.map((k) => k.replace("{pmu}", pmu)), ...(C.expectedPhotos[pmu] || [])];
       const missing = expected.filter((k) => !kw.has(k));
-      if (missing.length) add("warn", `${P} PMU: missing photo(s): ${missing.map((k) => pretty(k.replace("_" + pmu, ""))).join(", ")}`, pmu);
+      if (missing.length)
+        add("warn", "i_photos_missing", () => ({ pmu: pmuName(pmu), list: missing.map((k) => photoName(k.replace(PMU_SUFFIX, ""))).join(", ") }), pmu);
       items.forEach((it, i) => {
         const v = (base) => it.attr[`${base}_${pmu}`];
-        const n = `${P} item ${i + 1}`;
-        if (!v("waste_items")) add("error", `${n}: plastic type missing`, pmu);
-        if (v("waste_items") === "other" && !v("notes_other_waste")) add("warn", `${n}: "other" with no description`, pmu);
+        const N = (extra) => () => ({ item: t("i_item", { pmu: pmuName(pmu), n: i + 1 }), ...extra });
+        if (!v("waste_items")) add("error", "i_type_missing", N(), pmu);
+        if (v("waste_items") === "other" && !v("notes_other_waste")) add("warn", "i_other_desc", N(), pmu);
         const c = v("number_item_in_pmu");
-        if (c == null) add("error", `${n}: count missing`, pmu);
-        else if (c <= 0) add("error", `${n}: count is ${c}`, pmu);
-        else if (c > C.checks.maxItemCount) add("warn", `${n}: count ${c} is unusually high`, pmu);
-        if (!v("item_size")) add("warn", `${n}: size missing`, pmu);
-        if (!v("how_items_found")) add("warn", `${n}: "how found" missing`, pmu);
+        if (c == null) add("error", "i_count_missing", N(), pmu);
+        else if (c <= 0) add("error", "i_count_low", N({ c }), pmu);
+        else if (c > C.checks.maxItemCount) add("warn", "i_count_high", N({ c }), pmu);
+        if (!v("item_size")) add("warn", "i_size_missing", N(), pmu);
+        if (!v("how_items_found")) add("warn", "i_how_missing", N(), pmu);
       });
     }
-    if (a.full_partial_hyperclean === "full" && skipped) add("warn", `Marked a full PMU series but ${skipped} PMU(s) were skipped`);
+    if (a.full_partial_hyperclean === "full" && skipped) add("warn", "i_full_skipped", { n: skipped });
     return out;
   }
   const counts = (s) => ({
@@ -306,7 +321,7 @@ require([
     const sel = $("#f-site");
     const cur = sel.value;
     const sites = [...new Set(S.surveys.map((s) => s.attr.site).filter(Boolean))].sort();
-    sel.innerHTML = `<option value="">All</option>` + sites.map((x) => `<option>${esc(x)}</option>`).join("");
+    sel.innerHTML = `<option value="">${esc(t("f_all"))}</option>` + sites.map((x) => `<option>${esc(x)}</option>`).join("");
     sel.value = cur;
   }
   function filtered() {
@@ -354,17 +369,17 @@ require([
         <td>${esc(localDateTime(s.attr.date_time).replace("T", " "))}</td><td>${esc(r.site)}</td><td>${esc(r.plot)}</td>
         <td>${esc(r.initials)}</td><td class="num">${r.pmus}/${C.pmus.length}</td><td class="num">${r.items}</td>
         <td class="num">${r.photos}</td><td>${pill(r.errors, "err")}</td><td>${pill(r.warns, "warn")}</td>
-        <td>${S.qcOn ? (r.qc ? `<span class="pill ${esc(r.qc)}">${esc(pretty(r.qc))}</span>` : "") : "—"}</td></tr>`)
+        <td>${S.qcOn ? (r.qc ? `<span class="pill ${esc(r.qc)}">${esc(statusName(r.qc))}</span>` : "") : "—"}</td></tr>`)
       .join("");
     const withErr = list.filter((s) => counts(s).errors).length;
     const withWarn = list.filter((s) => !counts(s).errors && counts(s).warns).length;
     const reviewed = list.filter((s) => s.attr[C.qcFields.status]).length;
     $("#summary").innerHTML =
-      `<span><b>${list.length}</b> of ${S.surveys.length} surveys</span>` +
-      `<span><b>${withErr}</b> with errors</span><span><b>${withWarn}</b> with warnings only</span>` +
-      `<span><b>${list.length - withErr - withWarn}</b> with no issues</span>` +
-      (S.qcOn ? `<span><b>${reviewed}</b> reviewed</span>` : `<span>Review fields not set up yet</span>`) +
-      (dirtyCount() ? `<span><b>${dirtyCount()}</b> unsaved record(s)</span>` : "");
+      `<span>${t("sum_of", { n: list.length, total: S.surveys.length })}</span>` +
+      `<span>${t("sum_err", { n: withErr })}</span><span>${t("sum_warn", { n: withWarn })}</span>` +
+      `<span>${t("sum_clean", { n: list.length - withErr - withWarn })}</span>` +
+      `<span>${S.qcOn ? t("sum_reviewed", { n: reviewed }) : t("sum_no_qc")}</span>` +
+      (dirtyCount() ? `<span>${t("sum_unsaved", { n: dirtyCount() })}</span>` : "");
     drawMap(list);
   }
   document.querySelectorAll("th[data-sort]").forEach((th) =>
@@ -380,18 +395,18 @@ require([
     if (tr) select(Number(tr.dataset.oid), true);
   });
   $("#refresh-btn").addEventListener("click", async () => {
-    if (dirtyCount() && !confirm("Reloading discards unsaved edits. Continue?")) return;
+    if (dirtyCount() && !confirm(t("confirm_reload"))) return;
     S.edits = {};
     await loadData();
     render();
     if (S.selected) renderDetail();
-    toast("Data reloaded");
+    toast(t("reloaded"));
   });
   $("#export-btn").addEventListener("click", () => {
     const lines = [["objectid", "date", "site", "plot", "initials", "level", "pmu", "issue"]];
     for (const s of filtered())
       for (const i of s.issues)
-        lines.push([s.oid, localDateTime(s.attr.date_time), s.attr.site, s.attr.plot_id, s.attr.initials, i.level, i.pmu || "", i.msg]);
+        lines.push([s.oid, localDateTime(s.attr.date_time), s.attr.site, s.attr.plot_id, s.attr.initials, i.level, i.pmu || "", i.text()]);
     const csv = lines.map((r) => r.map((v) => `"${String(v ?? "").replace(/"/g, '""')}"`).join(",")).join("\n");
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
@@ -462,19 +477,20 @@ require([
     const val = current(layerId, oid, attr, f.name);
     const changed = S.edits[editKey(layerId, oid)] && f.name in S.edits[editKey(layerId, oid)];
     const data = `data-layer="${layerId}" data-oid="${oid}" data-field="${esc(f.name)}"`;
-    const base = f.name.replace(new RegExp(`_(${C.pmus.join("|")})$`), "");
+    const base = f.name.replace(PMU_SUFFIX, "");
+    const long = label.length > 60 ? " long" : "";
     let ctl;
     if (C.multiSelect[base]) {
       const chosen = new Set(String(val || "").split(",").filter(Boolean));
       const opts = [...C.multiSelect[base], ...[...chosen].filter((c) => !C.multiSelect[base].includes(c))];
       ctl = `<div class="checks ${changed ? "changed" : ""}" ${data} data-multi="1">${opts
-        .map((o) => `<label><input type="checkbox" value="${esc(o)}" ${chosen.has(o) ? "checked" : ""}/>${esc(pretty(o))}</label>`)
+        .map((o) => `<label><input type="checkbox" value="${esc(o)}" ${chosen.has(o) ? "checked" : ""}/>${esc(choiceName(f.name, o, pretty(o)))}</label>`)
         .join("")}</div>`;
-      return `<div class="field"><span>${esc(label)}</span>${ctl}</div>`;
+      return `<div class="field${long}"><span>${esc(label)}</span>${ctl}</div>`;
     }
     if (f.domain && f.domain.codedValues) {
       ctl = `<select ${data}><option value=""></option>${f.domain.codedValues
-        .map((c) => `<option value="${esc(c.code)}" ${String(c.code) === String(val ?? "") ? "selected" : ""}>${esc(c.name)}</option>`)
+        .map((c) => `<option value="${esc(c.code)}" ${String(c.code) === String(val ?? "") ? "selected" : ""}>${esc(choiceName(f.name, c.code, c.name))}</option>`)
         .join("")}</select>`;
     } else if (f.type === "esriFieldTypeDate") {
       ctl = isDateTimeField(f)
@@ -487,75 +503,76 @@ require([
     } else {
       ctl = `<input type="text" ${data} value="${esc(val ?? "")}"/>`;
     }
-    return `<label class="field ${changed ? "changed" : ""}"><span>${esc(label)}</span>${ctl}</label>`;
+    return `<label class="field${long} ${changed ? "changed" : ""}"><span>${esc(label)}</span>${ctl}</label>`;
   }
-  function photoGrid(layerId, oid, photos, strip) {
+  function photoGrid(layerId, oid, photos) {
     if (!photos.length) return "";
     return `<div class="photos">${photos
       .map((p) => {
-        const cap = pretty((p.keywords || p.name || "").replace(strip || /$^/, ""));
+        const cap = p.keywords ? photoName(p.keywords.replace(PMU_SUFFIX, "")) : p.name || "";
         return `<figure><img loading="lazy" alt="${esc(cap)}" data-full="${esc(attUrl(layerId, oid, p.id))}" src="${esc(attUrl(layerId, oid, p.id))}"/><figcaption>${esc(cap)}</figcaption></figure>`;
       })
       .join("")}</div>`;
   }
-  const fieldLabel = (f) => {
-    const a = (f.alias || f.name).trim();
-    return a.length > 70 ? pretty(f.name) : a;
-  };
+  // The survey's own question text, in the chosen language when the form has it.
+  const fieldLabel = (f) =>
+    fromForm(FL.fields[f.name]) || (I.has("field_" + f.name) ? t("field_" + f.name) : (f.alias || f.name).trim());
 
   function renderDetail() {
     const s = S.byOid.get(S.selected);
     const el = $("#detail");
-    if (!s) { el.innerHTML = `<p class="empty">Pick a survey on the map or in the table.</p>`; return; }
+    if (!s) { el.innerHTML = `<p class="empty">${esc(t("pick"))}</p>`; return; }
     const L = C.surveyLayerId, meta = S.layers[L], a = s.attr;
     const pmuRe = new RegExp(`_(${C.pmus.join("|")})$`);
     const surveyFields = meta.fields.filter((f) => !hiddenField(f) && !pmuRe.test(f.name));
     const c = counts(s);
 
-    let h = `<div class="detail-head"><h2>${esc(a.plot_id || "No plot")} · ${esc(a.site || "")}</h2>
-      <div class="meta">${esc(localDateTime(a.date_time).replace("T", " "))} (${esc(C.timeZone)}) · ${esc(a.initials || "")} · survey #${s.oid}</div>
-      <div class="save-bar"><button class="cta" id="save-btn" ${dirtyCount() ? "" : "disabled"}>Save changes</button>
-      <button class="secondary" id="discard-btn" ${dirtyCount() ? "" : "disabled"}>Discard</button>
-      <span class="dirty">${dirtyCount() ? `${dirtyCount()} record(s) changed` : ""}</span></div></div>`;
+    let h = `<div class="detail-head"><h2>${esc(a.plot_id || t("no_plot"))} · ${esc(a.site || "")}</h2>
+      <div class="meta">${esc(localDateTime(a.date_time).replace("T", " "))} (${esc(C.timeZone)}) · ${esc(a.initials || "")} · ${esc(t("survey_no", { n: s.oid }))}</div>
+      <div class="save-bar"><button class="cta" id="save-btn" ${dirtyCount() ? "" : "disabled"}>${esc(t("save"))}</button>
+      <button class="secondary" id="discard-btn" ${dirtyCount() ? "" : "disabled"}>${esc(t("discard"))}</button>
+      <span class="dirty">${dirtyCount() ? esc(t("changed_n", { n: dirtyCount() })) : ""}</span></div></div>`;
 
-    h += `<div class="section"><h3>Automatic checks <span class="tag">${c.errors} errors · ${c.warns} warnings</span></h3><ul class="issues">${
+    h += `<div class="section"><h3>${esc(t("checks_h"))} <span class="tag">${esc(t("checks_tag", { e: c.errors, w: c.warns }))}</span></h3><ul class="issues">${
       s.issues.length
-        ? s.issues.map((i) => `<li class="${i.level}">${esc(i.msg)}</li>`).join("")
-        : `<li class="none">No issues found</li>`
+        ? s.issues.map((i) => `<li class="${i.level}">${esc(i.text())}</li>`).join("")
+        : `<li class="none">${esc(t("no_issues"))}</li>`
     }</ul></div>`;
 
     if (S.qcOn) {
       const st = current(L, s.oid, a, C.qcFields.status);
       const rv = a[C.qcFields.reviewer], rd = a[C.qcFields.date];
-      h += `<div class="section"><h3>Review <span class="tag">${st ? esc(pretty(st)) : "Not reviewed"}${rv ? ` by ${esc(rv)}` : ""}${rd ? ` on ${esc(localDate(rd))}` : ""}</span></h3>
-        ${inputFor(L, s.oid, a, meta.fields.find((f) => f.name === C.qcFields.notes), "Review notes")}
-        <div class="save-bar">${C.qcStatuses.map((q) => `<button class="secondary" data-review="${esc(q)}">Mark ${esc(pretty(q))} and save</button>`).join("")}
-        ${st ? `<button class="secondary" data-review="">Clear review</button>` : ""}</div></div>`;
+      const tag = (st ? statusName(st) : t("not_reviewed")) + (rv ? t("review_by", { user: rv }) : "") + (rd ? t("review_on", { date: localDate(rd) }) : "");
+      h += `<div class="section"><h3>${esc(t("review_h"))} <span class="tag">${esc(tag)}</span></h3>
+        ${inputFor(L, s.oid, a, meta.fields.find((f) => f.name === C.qcFields.notes), t("review_notes"))}
+        <div class="save-bar">${C.qcStatuses.map((q) => `<button class="secondary" data-review="${esc(q)}">${esc(I.has("mark_" + q) ? t("mark_" + q) : q)}</button>`).join("")}
+        ${st ? `<button class="secondary" data-review="">${esc(t("clear_review"))}</button>` : ""}</div></div>`;
     } else {
-      h += `<div class="section"><h3>Review</h3><p class="readonly">Review status isn't stored yet. Add hidden questions named ${QCF.map(esc).join(", ")} to the survey (see README) and this panel will let reviewers approve or flag surveys.</p></div>`;
+      h += `<div class="section"><h3>${esc(t("review_h"))}</h3><p class="readonly">${esc(t("review_off", { fields: QCF.join(", ") }))}</p></div>`;
     }
 
-    h += `<div class="section"><h3>Survey</h3>${surveyFields.map((f) => inputFor(L, s.oid, a, f, fieldLabel(f))).join("")}
-      <table class="readonly"><tr><td>Location</td><td>${s.geom ? `${s.geom.y.toFixed(6)}, ${s.geom.x.toFixed(6)}` : "none"}</td></tr>
-      <tr><td>Submitted</td><td>${esc(localDateTime(a.CreationDate).replace("T", " "))} by ${esc(a.Creator || "public form")}</td></tr>
-      <tr><td>Last edited</td><td>${esc(localDateTime(a.EditDate).replace("T", " "))} by ${esc(a.Editor || "public form")}</td></tr></table>
+    const byWho = (when, who) => esc(t("by_who", { when: localDateTime(when).replace("T", " "), who: who || t("public_form") }));
+    h += `<div class="section"><h3>${esc(t("survey_h"))}</h3>${surveyFields.map((f) => inputFor(L, s.oid, a, f, fieldLabel(f))).join("")}
+      <table class="readonly"><tr><td>${esc(t("location"))}</td><td>${s.geom ? `${s.geom.y.toFixed(6)}, ${s.geom.x.toFixed(6)}` : esc(t("none"))}</td></tr>
+      <tr><td>${esc(t("submitted"))}</td><td>${byWho(a.CreationDate, a.Creator)}</td></tr>
+      <tr><td>${esc(t("last_edited"))}</td><td>${byWho(a.EditDate, a.Editor)}</td></tr></table>
       ${photoGrid(L, s.oid, s.photos.filter((p) => !pmuRe.test(p.keywords || "")))}</div>`;
 
-    h += `<div class="section"><h3>PMUs</h3>`;
+    h += `<div class="section"><h3>${esc(t("pmus_h"))}</h3>`;
     for (const pmu of C.pmus) {
       const mon = current(L, s.oid, a, `${pmu}_pmu_monitored`);
       const pf = meta.fields.filter((f) => !hiddenField(f) && f.name.endsWith("_" + pmu));
       const photos = s.photos.filter((p) => (p.keywords || "").endsWith("_" + pmu));
       const tid = S.tables[pmu];
       const items = s.items[pmu];
-      h += `<div class="pmu-block ${mon === "no" ? "skipped" : ""}"><h4><span>${esc(pmu)}</span><span class="tag">${items.length} item record(s) · ${photos.length} photo(s)</span></h4>
+      h += `<div class="pmu-block ${mon === "no" ? "skipped" : ""}"><h4><span>${esc(pmuName(pmu))}</span><span class="tag">${esc(t("pmu_tag", { items: items.length, photos: photos.length }))}</span></h4>
         ${pf.map((f) => inputFor(L, s.oid, a, f, fieldLabel(f))).join("")}
-        ${photoGrid(L, s.oid, photos, new RegExp(`_${pmu}$`))}`;
+        ${photoGrid(L, s.oid, photos)}`;
       items.forEach((it, i) => {
         const tf = S.layers[tid].fields.filter((f) => !hiddenField(f));
-        h += `<div class="item"><div class="item-title"><span>Item ${i + 1}</span><span>#${it.oid}</span></div>
-          ${tf.map((f) => inputFor(tid, it.oid, it.attr, f, fieldLabel(f).replace(new RegExp(`\\s*${pmu}$`, "i"), ""))).join("")}
-          ${photoGrid(tid, it.oid, it.photos, new RegExp(`_${pmu}$`))}</div>`;
+        h += `<div class="item"><div class="item-title"><span>${esc(t("item_n", { n: i + 1 }))}</span><span>#${it.oid}</span></div>
+          ${tf.map((f) => inputFor(tid, it.oid, it.attr, f, fieldLabel(f))).join("")}
+          ${photoGrid(tid, it.oid, it.photos)}</div>`;
       });
       h += `</div>`;
     }
@@ -616,7 +633,7 @@ require([
     if (rv) {
       const L = C.surveyLayerId, oid = S.selected;
       const clear = rv.dataset.review === "";
-      if (clear && !confirm("Clear the review status for this survey?")) return;
+      if (clear && !confirm(t("confirm_clear"))) return;
       setEdit(L, oid, C.qcFields.status, clear ? null : rv.dataset.review);
       if (S.layers[L].fields.some((f) => f.name === C.qcFields.reviewer)) setEdit(L, oid, C.qcFields.reviewer, clear ? null : S.user.username);
       if (S.layers[L].fields.some((f) => f.name === C.qcFields.date)) setEdit(L, oid, C.qcFields.date, clear ? null : Date.now());
@@ -633,7 +650,7 @@ require([
     }
     const edits = Object.entries(groups).map(([id, updates]) => ({ id: Number(id), updates }));
     const btn = $("#save-btn");
-    if (btn) { btn.disabled = true; btn.textContent = "Saving…"; }
+    if (btn) { btn.disabled = true; btn.textContent = t("saving"); }
     try {
       const r = await esriRequest(`${C.serviceUrl}/applyEdits`, {
         method: "post", responseType: "json",
@@ -649,9 +666,9 @@ require([
       const n = dirtyCount();
       S.edits = {};
       computeAllIssues();
-      toast(`Saved ${n} record(s)`);
+      toast(t("saved_n", { n }));
     } catch (e) {
-      toast(`Save failed: ${e.message}. Your account may not have edit rights on this layer.`, true);
+      toast(t("save_failed", { error: e.message }), true);
     }
     renderDetail();
     render();
@@ -676,6 +693,21 @@ require([
   }
   window.addEventListener("beforeunload", (e) => {
     if (dirtyCount()) { e.preventDefault(); e.returnValue = ""; }
+  });
+
+  // ---------- language switch ----------
+  function renderUser() {
+    if (S.user) $("#user").innerHTML = `<span>${esc(S.user.fullName || S.user.username)}</span><button id="signout">${esc(t("sign_out"))}</button>`;
+  }
+  intl.setLocale(I.lang); // ArcGIS map controls
+  I.onChange((lang) => {
+    intl.setLocale(lang);
+    renderUser();
+    if (S.signinMsg) $("#signin-msg").textContent = S.signinMsg();
+    if (!S.surveys.length) return;
+    fillSiteFilter();
+    render();
+    renderDetail();
   });
 
   // Exposed for debugging in the browser console only.

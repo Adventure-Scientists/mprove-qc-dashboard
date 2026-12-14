@@ -20,6 +20,9 @@ What it does:
   photos grouped by PMU.
 - Review buttons (Approve / Needs fix) once the review fields exist (step 3).
 - Download the list of issues as CSV.
+- English / Bahasa Indonesia switch in the top bar. The choice is remembered in
+  that browser. Questions and answer choices use the survey's own wording in each
+  language (from `form-labels.js`); everything else is in `i18n.js`.
 
 It never deletes records. Edits go through `applyEdits` as updates only.
 
@@ -122,5 +125,9 @@ Then open http://localhost:8765 (it must be a registered redirect URL).
 - If the survey is republished with renamed questions, the edit form follows the
   new fields automatically, but the checks in `app.js` (`issuesFor`) refer to
   field names like `<pmu>_pmu_monitored` and may need updating.
+- After changing question wording in Survey123 Connect and republishing,
+  regenerate the labels so the dashboard matches the form, then commit and publish:
+  `python3 tools/build_form_labels.py "$HOME/ArcGIS/My Survey Designs/f6fb64e75c4d44f2ba539bc19c940044/M-PROVE  App.xml"`.
+  New dashboard text goes in both languages in `i18n.js`.
 - Photos load at full size. Fine for a few dozen surveys at a time. For hundreds,
   filter first.

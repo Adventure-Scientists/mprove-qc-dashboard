@@ -11,31 +11,35 @@
 </head>
 <body>
   <header class="topbar">
-    <div class="brand">M-PROVE <span>DATA QUALITY</span></div>
+    <div class="brand">M-PROVE <span data-i18n="brand_sub">DATA QUALITY</span></div>
     <div class="filters" id="filters" hidden>
-      <label>Site <select id="f-site"><option value="">All</option></select></label>
-      <label>From <input type="date" id="f-from" /></label>
-      <label>To <input type="date" id="f-to" /></label>
-      <label>Show
+      <label><span data-i18n="f_site">Site</span> <select id="f-site"><option value="" data-i18n="f_all">All</option></select></label>
+      <label><span data-i18n="f_from">From</span> <input type="date" id="f-from" /></label>
+      <label><span data-i18n="f_to">To</span> <input type="date" id="f-to" /></label>
+      <label><span data-i18n="f_show">Show</span>
         <select id="f-flag">
-          <option value="">All surveys</option>
-          <option value="error">Has errors</option>
-          <option value="warn">Has errors or warnings</option>
-          <option value="clean">No issues</option>
-          <option value="unreviewed">Not reviewed</option>
-          <option value="needs_fix">Marked needs fix</option>
-          <option value="approved">Approved</option>
+          <option value="" data-i18n="flag_all">All surveys</option>
+          <option value="error" data-i18n="flag_error">Has errors</option>
+          <option value="warn" data-i18n="flag_warn">Has errors or warnings</option>
+          <option value="clean" data-i18n="flag_clean">No issues</option>
+          <option value="unreviewed" data-i18n="flag_unreviewed">Not reviewed</option>
+          <option value="needs_fix" data-i18n="flag_needs_fix">Marked needs fix</option>
+          <option value="approved" data-i18n="flag_approved">Approved</option>
         </select>
       </label>
-      <input type="search" id="f-text" placeholder="Search plot, initials, notes" />
+      <input type="search" id="f-text" placeholder="Search plot, initials, notes" data-i18n-ph="search_ph" />
+    </div>
+    <div class="lang" role="group" aria-label="Language / Bahasa">
+      <button type="button" data-lang="id" lang="id">Bahasa</button>
+      <button type="button" data-lang="en" lang="en">English</button>
     </div>
     <div class="user" id="user"></div>
   </header>
 
   <section id="signin" class="signin" hidden>
-    <h2>SIGN IN TO REVIEW M-PROVE DATA</h2>
-    <p>Use your Adventure Scientists ArcGIS account. You'll see and edit only what your account is allowed to.</p>
-    <button id="signin-btn" class="cta">Sign in with ArcGIS</button>
+    <h2 data-i18n="signin_h">SIGN IN TO REVIEW M-PROVE DATA</h2>
+    <p data-i18n="signin_p">Use your ArcGIS account. You'll see and edit only what your account is allowed to.</p>
+    <button id="signin-btn" class="cta" data-i18n="signin_btn">Sign in with ArcGIS</button>
     <p class="msg" id="signin-msg"></p>
   </section>
 
@@ -47,34 +51,36 @@
         <table id="survey-table">
           <thead>
             <tr>
-              <th data-sort="date">Date</th>
-              <th data-sort="site">Site</th>
-              <th data-sort="plot">Plot</th>
-              <th data-sort="initials">By</th>
-              <th data-sort="pmus">PMUs</th>
-              <th data-sort="items">Items</th>
-              <th data-sort="photos">Photos</th>
-              <th data-sort="errors">Errors</th>
-              <th data-sort="warns">Warnings</th>
-              <th data-sort="qc">Review</th>
+              <th data-sort="date" data-i18n="th_date">Date</th>
+              <th data-sort="site" data-i18n="th_site">Site</th>
+              <th data-sort="plot" data-i18n="th_plot">Plot</th>
+              <th data-sort="initials" data-i18n="th_by">By</th>
+              <th data-sort="pmus" data-i18n="th_pmus">PMUs</th>
+              <th data-sort="items" data-i18n="th_items">Items</th>
+              <th data-sort="photos" data-i18n="th_photos">Photos</th>
+              <th data-sort="errors" data-i18n="th_errors">Errors</th>
+              <th data-sort="warns" data-i18n="th_warns">Warnings</th>
+              <th data-sort="qc" data-i18n="th_review">Review</th>
             </tr>
           </thead>
           <tbody></tbody>
         </table>
       </div>
       <div class="table-actions">
-        <button id="export-btn" class="secondary">Download issues (CSV)</button>
-        <button id="refresh-btn" class="secondary">Reload data</button>
+        <button id="export-btn" class="secondary" data-i18n="export_btn">Download issues (CSV)</button>
+        <button id="refresh-btn" class="secondary" data-i18n="refresh_btn">Reload data</button>
       </div>
     </section>
     <aside class="right" id="detail">
-      <p class="empty">Pick a survey on the map or in the table.</p>
+      <p class="empty" data-i18n="pick">Pick a survey on the map or in the table.</p>
     </aside>
   </main>
 
   <div id="toast" class="toast" hidden></div>
 
   <script src="config.js"></script>
+  <script src="form-labels.js"></script>
+  <script src="i18n.js"></script>
   <script src="https://js.arcgis.com/4.34/init.js"></script>
   <script src="app.js"></script>
 </body>

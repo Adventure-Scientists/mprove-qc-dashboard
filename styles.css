@@ -41,8 +41,12 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .filters label { font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; display: flex; gap: 6px; align-items: center; }
 .filters select, .filters input { background: var(--snow); color: var(--charcoal); border: 0; border-radius: 4px; padding: 4px 6px; text-transform: none; letter-spacing: 0; font-weight: 400; }
 .filters input[type="search"] { min-width: 200px; }
-.user { margin-left: auto; display: flex; gap: 10px; align-items: center; font-size: 13px; }
+.user { display: flex; gap: 10px; align-items: center; font-size: 13px; }
 .user button { background: transparent; border: 1px solid var(--aqua); color: var(--snow); border-radius: 4px; padding: 3px 10px; cursor: pointer; }
+.lang { margin-left: auto; display: flex; border: 1px solid var(--aqua); border-radius: 4px; overflow: hidden; font-size: 12px; flex-shrink: 0; }
+.lang button { background: transparent; border: 0; color: var(--snow); padding: 3px 10px; cursor: pointer; }
+.lang button + button { border-left: 1px solid var(--aqua); }
+.lang button[aria-pressed="true"] { background: var(--aqua); color: var(--charcoal); font-weight: 600; }
 
 .signin { max-width: 520px; margin: 12vh auto; text-align: center; padding: 0 20px; }
 .signin h2 { font-weight: 600; letter-spacing: 0.04em; }
@@ -92,6 +96,8 @@ tbody tr.selected { background: #dcebf1; }
 .field { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 8px; margin-bottom: 7px; align-items: start; }
 .field > span { font-size: 12px; font-weight: 500; padding-top: 5px; line-height: 1.25; }
 .field input, .field select, .field textarea { width: 100%; border: 1px solid var(--line); border-radius: 4px; padding: 4px 6px; background: var(--panel); }
+.field.long { grid-template-columns: minmax(0, 1fr); gap: 3px; }
+.field.long > span { padding-top: 0; }
 .field textarea { min-height: 54px; resize: vertical; }
 .field.changed input, .field.changed select, .field.changed textarea, .checks.changed { border-color: var(--orange); box-shadow: 0 0 0 1px var(--orange); }
 .checks { display: flex; flex-wrap: wrap; gap: 4px 12px; border: 1px solid transparent; border-radius: 4px; padding: 3px; }
