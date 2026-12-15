@@ -36,6 +36,18 @@ What it does:
   were found and item size. Each chart has a table view. Plot lists, HyperClean
   groups, the visit schedule and the PMU target come from the study design doc and
   live in `config.js`.
+- A **Site Map** tab (link straight to it with `#map`): every point in the site
+  coordinates spreadsheet (plots, lean plots, Kauffman subplots, zone entry points,
+  eDNA points) on a satellite map. Hovering shows all of that point's spreadsheet
+  columns plus its survey count; clicking shows photos from the latest survey at
+  that plot and buttons that set the Site filter and open Review data or Charts.
+  Points come from `site-points.js`; after the spreadsheet ("Excel_Coordinat_MPROVE.xlsx",
+  Drive: Build / M-PROVE Partner Documents / Site Map) changes, download it as .xlsx and run
+  `python3 tools/build_site_points.py path/to/Excel_Coordinat_MPROVE.xlsx`.
+  Sheet plot codes are matched to survey plot IDs ignoring zero padding (P01 = P1);
+  codes the surveys write differently go in `sitePlotAliases` in `config.js`.
+  Points whose code isn't in the design, whose HyperClean role differs from the
+  design, or whose Zone column disagrees with the code get a ⚠ note.
 
 It never deletes records. Edits go through `applyEdits` as updates only.
 

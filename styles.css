@@ -212,3 +212,21 @@ svg.line { width: 100%; height: auto; max-width: 820px; }
 .edit-state:not([hidden]) + .lang { margin-left: 0; }
 .readonly-note { margin: 8px 0 0; font-size: 12px; padding: 6px 8px; background: #f1f3f2; border-radius: 4px; }
 .field input:disabled, .field select:disabled, .field textarea:disabled { background: #f6f7f6; color: var(--charcoal); }
+
+/* ---------- site map tab ---------- */
+.sitemap .map { flex: 1; height: auto; min-height: 320px; }
+.sitemap .right { padding: 0 0 40px; }
+.sm-legend { list-style: none; margin: 0; padding: 0; }
+.sm-legend li { display: flex; align-items: center; gap: 10px; padding: 4px 0; font-size: 13px; }
+.sm-legend .n { margin-left: auto; font-variant-numeric: tabular-nums; color: #5b605e; }
+.sm-sym { width: 16px; height: 16px; flex: none; }
+.sm-note { font-size: 12px; margin: 10px 0 0; }
+.sm-actions { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.sm-actions button { text-align: left; }
+.sm-tip table { border-collapse: collapse; }
+.sm-tip td { border: 0; padding: 1px 10px 1px 0; white-space: nowrap; font-size: 12px; }
+.sm-tip td:first-child { opacity: 0.75; }
+.sm-tip b { display: block; font-size: 13px; margin-bottom: 4px; }
+button.linkish { background: none; border: 0; padding: 0; color: var(--aqua); cursor: pointer; text-decoration: underline; font-size: 12px; }
+.sm-warn td { white-space: normal; color: #f6c177; }
+.right .sm-warn td { color: var(--err); }

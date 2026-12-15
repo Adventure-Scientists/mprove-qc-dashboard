@@ -177,15 +177,19 @@ require([
     showTab(S.tab);
   }
 
-  // ---------- tabs: review data / charts ----------
-  S.tab = location.hash === "#charts" ? "charts" : "review";
+  // ---------- tabs: review data / charts / site map ----------
+  const TAB_HASH = { charts: "#charts", map: "#map" };
+  S.tab = Object.keys(TAB_HASH).find((k) => TAB_HASH[k] === location.hash) || "review";
   function showTab(tab) {
     S.tab = tab;
     $("#app").hidden = tab !== "review";
     $("#charts").hidden = tab !== "charts";
+    $("#sitemap").hidden = tab !== "map";
+    $("#tip").hidden = true;
     document.querySelectorAll("[data-tab]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === tab)));
-    history.replaceState(null, "", tab === "charts" ? "#charts" : location.pathname + location.search);
+    history.replaceState(null, "", TAB_HASH[tab] || location.pathname + location.search);
     if (tab === "review") initMap();
+    if (tab === "map") initSiteMap();
     render();
   }
   $("#tabs").addEventListener("click", (e) => {
@@ -388,7 +392,8 @@ require([
   function fillSiteFilter() {
     const sel = $("#f-site");
     const cur = sel.value;
-    const sites = [...new Set(S.surveys.map((s) => s.attr.site).filter(Boolean))].sort();
+    // Sites with surveys, plus the study sites on the site map (so its links can filter to them).
+    const sites = [...new Set([...S.surveys.map((s) => s.attr.site), ...smPoints.map((p) => p.site)].filter(Boolean))].sort();
     sel.innerHTML = `<option value="">${esc(t("f_all"))}</option>` + sites.map((x) => `<option>${esc(x)}</option>`).join("");
     sel.value = cur;
   }
@@ -451,6 +456,7 @@ require([
       (dirtyCount() ? `<span>${t("sum_unsaved", { n: dirtyCount() })}</span>` : "") +
       (S.canEdit ? "" : `<span>${esc(t("sum_readonly"))}</span>`);
     drawMap(list);
+    if (S.tab === "map") { drawSiteMap(); if (S.smSel == null) renderSiteDetail(); }
   }
   document.querySelectorAll("th[data-sort]").forEach((th) =>
     th.addEventListener("click", () => {
@@ -530,6 +536,191 @@ require([
       S.view.when(() => S.view.goTo(target, { animate: false }).catch(() => {}));
     }
   }
+
+  // ---------- site map tab ----------
+  // Points come from the site coordinates spreadsheet (site-points.js, built by
+  // tools/build_site_points.py). Hover shows every spreadsheet column; clicking a point
+  // shows the latest survey's photos and links that filter the other tabs to its site.
+  const SP = window.QC_SITE_POINTS || { columns: [], rows: [] };
+  // Plot IDs are written P01 in the spreadsheet and may be P1 in surveys: compare without zero padding.
+  const canonPlot = (id) => String(id || "").trim().toUpperCase().replace(/_P0*(\d+)$/, "_P$1");
+  const SM_SYM = {
+    comp_r: { style: "circle", color: "#389abd", outline: "#fafbf9", size: 11 },
+    comp_s: { style: "circle", color: "#fafbf9", outline: "#389abd", size: 11, width: 3 },
+    control: { style: "square", color: "#20211f", outline: "#fafbf9", size: 10 },
+    lean: { style: "diamond", color: "#fafbf9", outline: "#102e35", size: 13 },
+    kauffman: { style: "triangle", color: "#d9a400", outline: "#20211f", size: 11 },
+    entry: { style: "x", color: "#fafbf9", outline: "#fafbf9", size: 11, width: 3 },
+    edna: { style: "circle", color: "#102e35", outline: "#8fd3e8", size: 9, width: 2 },
+    other: { style: "circle", color: "#939393", outline: "#fafbf9", size: 8 },
+  };
+  function pointType(r) {
+    const k = String(r.Initial || "").toLowerCase();
+    if (/control/.test(k)) return "control";
+    if (/^comprehensive/.test(k)) return /^sa$/i.test(r.Species) ? "comp_s" : "comp_r";
+    if (/^lean/.test(k)) return "lean";
+    if (/^kauf+man/.test(k)) return "kauffman";
+    if (/^entry/.test(k)) return "entry";
+    if (/^edna/.test(k)) return "edna";
+    return "other";
+  }
+  const smPoints = SP.rows.map((r, i) => ({
+    i, r, type: pointType(r),
+    site: (/^([A-Z]+)_/.exec(r.Code || "") || [])[1] || String(r.Initial || "").trim().split(/\s+/).pop(),
+  }));
+  const isPlotPoint = (p) => ["comp_r", "comp_s", "control", "lean"].includes(p.type) && !!p.r.Code;
+  const siteLabel = (code) => ((C.sites || []).find((s) => s.code === code) || {}).name || code;
+  const rgba = (hex, a) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).concat(a);
+  const surveyCode = (code) => (C.sitePlotAliases || {})[code] || code;
+  const designPlots = new Set((C.studyPlots || []).map(canonPlot));
+  function surveysAt(code) {
+    const k = canonPlot(surveyCode(code));
+    return S.surveys.filter((s) => canonPlot(s.attr.plot_id) === k).sort((a, b) => (b.attr.date_time || 0) - (a.attr.date_time || 0));
+  }
+  function surveyLine(p) {
+    if (!isPlotPoint(p)) return "";
+    const sv = surveysAt(p.r.Code);
+    const v = sv.length ? t("sm_surveys_n", { n: sv.length, date: localDate(sv[0].attr.date_time) }) : t("sm_no_surveys");
+    return `<tr><td>${esc(t("sm_surveys"))}</td><td>${esc(v)}</td></tr>`;
+  }
+  // Spreadsheet problems worth seeing on the map: codes the design doesn't have, zone typos.
+  function pointWarnings(p) {
+    const out = [], code = p.r.Code;
+    if (!code) return "";
+    if (isPlotPoint(p) && !designPlots.has(canonPlot(surveyCode(code)))) out.push(t("sm_not_design"));
+    else if (["comp_r", "control"].includes(p.type) && C.hyperclean) {
+      // The sheet's HyperClean controls should be the design's controls, and vice versa.
+      const isCtl = (C.hyperclean.rhizControl || []).map(canonPlot).includes(canonPlot(surveyCode(code)));
+      if (isCtl !== (p.type === "control")) out.push(t(isCtl ? "sm_hc_design_ctl" : "sm_hc_sheet_ctl"));
+    }
+    const z = /_Z(\d)/.exec(code);
+    if (z && p.r.Zone !== "" && String(p.r.Zone) !== z[1]) out.push(t("sm_zone_mismatch", { zone: p.r.Zone }));
+    if (surveyCode(code) !== code) out.push(t("sm_alias", { code: surveyCode(code) }));
+    return out.map((w) => `<tr class="sm-warn"><td>⚠</td><td>${esc(w)}</td></tr>`).join("");
+  }
+  const sheetRows = (p) => SP.columns.map((c) => `<tr><td>${esc(c)}</td><td>${esc(p.r[c] ?? "")}</td></tr>`).join("");
+  const tipHtml = (p) =>
+    `<div class="sm-tip"><b>${esc(p.r.Code || p.r.Initial)}</b><table><tr><td>${esc(t("sm_type"))}</td><td>${esc(t("sm_type_" + p.type))}</td></tr>` +
+    `<tr><td>${esc(t("sm_site"))}</td><td>${esc(siteLabel(p.site))}</td></tr>${sheetRows(p)}${surveyLine(p)}${pointWarnings(p)}</table></div>`;
+
+  function initSiteMap() {
+    if (S.smView) return;
+    S.smGfx = new GraphicsLayer();
+    S.smLabels = new GraphicsLayer({ minScale: 4000 }); // plot codes appear once zoomed in
+    S.smView = new MapView({
+      container: "site-map",
+      map: new EsriMap({ basemap: "hybrid", layers: [S.smGfx, S.smLabels] }),
+      center: [115.2, -8.73], zoom: 14,
+    });
+    let shown = null, busy = false;
+    S.smView.on("pointer-move", (e) => {
+      if (busy) return;
+      busy = true;
+      S.smView.hitTest(e, { include: [S.smGfx] }).then((hit) => {
+        busy = false;
+        const g = hit.results[0] && hit.results[0].graphic;
+        S.smView.container.style.cursor = g ? "pointer" : "";
+        if (!g) { $("#tip").hidden = true; shown = null; return; }
+        if (g.attributes.i !== shown) { shown = g.attributes.i; $("#tip").innerHTML = tipHtml(smPoints[shown]); }
+        $("#tip").hidden = false;
+      }).catch(() => (busy = false));
+    });
+    S.smView.on("pointer-leave", () => { $("#tip").hidden = true; shown = null; });
+    S.smView.on("click", async (e) => {
+      const hit = await S.smView.hitTest(e, { include: [S.smGfx] });
+      const g = hit.results[0] && hit.results[0].graphic;
+      if (!g) return;
+      S.smSel = g.attributes.i;
+      drawSiteMap();
+      renderSiteDetail();
+    });
+    S.smFirst = true;
+  }
+  function drawSiteMap() {
+    if (!S.smGfx) return;
+    const site = $("#f-site").value;
+    S.smGfx.removeAll();
+    S.smLabels.removeAll();
+    const gs = [], labels = [];
+    let selG = null;
+    for (const p of smPoints) {
+      const sym = SM_SYM[p.type], sel = p.i === S.smSel, dim = site && p.site !== site;
+      const geometry = { type: "point", x: p.r.Lon, y: p.r.Lat, spatialReference: { wkid: 4326 } };
+      const g = new Graphic({
+        geometry, attributes: { i: p.i },
+        symbol: {
+          type: "simple-marker", style: sym.style, size: sel ? sym.size + 6 : sym.size,
+          color: rgba(sym.color, dim ? 0.25 : 1),
+          outline: { color: sel ? "#e14a00" : rgba(sym.outline, dim ? 0.3 : 1), width: sel ? 3 : sym.width || 1.2 },
+        },
+      });
+      if (sel) selG = g; else gs.push(g);
+      if (p.r.Code && !dim)
+        labels.push(new Graphic({ geometry, symbol: { type: "text", text: p.r.Code, color: "#fafbf9", haloColor: "#102e35", haloSize: 1.5, yoffset: -15, font: { size: 9 } } }));
+    }
+    if (selG) gs.push(selG); // drawn last, on top
+    S.smGfx.addMany(gs);
+    S.smLabels.addMany(labels);
+    // Fit all points the first time, and the chosen site's points when the Site filter changes.
+    if (S.smFirst || site !== S.smSite) {
+      const target = gs.filter((g) => !site || smPoints[g.attributes.i].site === site);
+      if (target.length) S.smView.when(() => S.smView.goTo(target, { animate: !S.smFirst }).catch(() => {}));
+      S.smFirst = false;
+      S.smSite = site;
+    }
+  }
+  function symSvg(type) {
+    const s = SM_SYM[type], f = s.color, o = s.outline, w = s.width || 1.5;
+    const shape = {
+      circle: `<circle cx="8" cy="8" r="5.5" fill="${f}" stroke="${o}" stroke-width="${w}"/>`,
+      square: `<rect x="3" y="3" width="10" height="10" fill="${f}" stroke="${o}" stroke-width="${w}"/>`,
+      diamond: `<path d="M8 1.5 14.5 8 8 14.5 1.5 8Z" fill="${f}" stroke="${o}" stroke-width="${w}"/>`,
+      triangle: `<path d="M8 2 14 13.5H2Z" fill="${f}" stroke="${o}" stroke-width="${w}"/>`,
+      x: `<path d="M3 3 13 13M13 3 3 13" stroke="#102e35" stroke-width="3"/>`,
+    }[s.style];
+    return `<svg class="sm-sym" viewBox="0 0 16 16" aria-hidden="true"><rect width="16" height="16" rx="3" fill="#5f7d74"/>${shape}</svg>`;
+  }
+  function renderSiteDetail() {
+    const el = $("#site-detail"), site = $("#f-site").value;
+    const p = smPoints[S.smSel];
+    if (!p) {
+      const n = {};
+      for (const q of smPoints) n[q.type] = (n[q.type] || 0) + 1;
+      el.innerHTML = `<div class="section"><p>${esc(t("sm_pick"))}</p></div>
+        <div class="section"><h3>${esc(t("sm_legend_h"))}</h3><ul class="sm-legend">${Object.keys(SM_SYM).filter((k) => n[k])
+          .map((k) => `<li>${symSvg(k)}<span>${esc(t("sm_type_" + k))}</span><span class="n">${n[k]}</span></li>`).join("")}</ul>
+        <p class="sm-note">${esc(t("sm_source", { n: smPoints.length, file: SP.source || "", date: SP.built || "" }))}</p>
+        ${site ? `<p class="sm-note">${esc(t("sm_dim", { site: siteLabel(site) }))}</p>` : ""}</div>`;
+      return;
+    }
+    const sv = isPlotPoint(p) ? surveysAt(p.r.Code) : [], latest = sv[0], sl = siteLabel(p.site);
+    let h = `<div class="detail-head"><h2>${esc(p.r.Code || p.r.Initial)} · ${esc(sl)}</h2>
+      <div class="meta">${esc(t("sm_type_" + p.type))}</div>
+      <div class="save-bar"><button type="button" class="linkish" data-sm="back">${esc(t("sm_back"))}</button></div></div>`;
+    h += `<div class="section"><h3>${esc(t("sm_sheet_h"))}</h3><table class="readonly">${sheetRows(p)}${surveyLine(p)}${pointWarnings(p)}</table></div>`;
+    h += `<div class="section sm-actions">
+      <button type="button" class="secondary" data-sm="review">${esc(t("sm_show_review", { site: sl }))}</button>
+      <button type="button" class="secondary" data-sm="charts">${esc(t("sm_show_charts", { site: sl }))}</button>
+      ${latest ? `<button type="button" class="secondary" data-sm="plot">${esc(t("sm_show_plot"))}</button>` : ""}</div>`;
+    if (latest)
+      h += `<div class="section"><h3>${esc(t("sm_photos_h", { date: localDate(latest.attr.date_time) }))}</h3>${
+        latest.photos.length ? photoGrid(C.surveyLayerId, latest.oid, latest.photos) : `<p class="readonly">${esc(t("sm_no_photos"))}</p>`}</div>`;
+    el.innerHTML = h;
+  }
+  $("#site-detail").addEventListener("click", (e) => {
+    const img = e.target.closest("img[data-full]");
+    if (img) return lightbox(img.dataset.full, img.alt);
+    const b = e.target.closest("[data-sm]");
+    if (!b) return;
+    if (b.dataset.sm === "back") { S.smSel = null; drawSiteMap(); renderSiteDetail(); return; }
+    const p = smPoints[S.smSel];
+    if (!p) return;
+    // Site links filter to exactly that site; the plot link also searches for the plot ID as the surveys write it.
+    $("#f-site").value = p.site;
+    $("#f-text").value = b.dataset.sm === "plot" ? surveysAt(p.r.Code)[0].attr.plot_id : "";
+    showTab(b.dataset.sm === "charts" ? "charts" : "review");
+    toast(t("sm_filtered", { site: siteLabel(p.site) }));
+  });
 
   // ---------- detail panel ----------
   function select(oid, zoom) {
@@ -794,9 +985,10 @@ require([
     fillSiteFilter();
     render();
     renderDetail();
+    if (S.smView) renderSiteDetail();
   });
 
   // Exposed for debugging in the browser console only.
-  window.qcApp = { S, esriId, start, computeAllIssues };
+  window.qcApp = { S, esriId, start, computeAllIssues, sitePoint: (i) => { S.smSel = i; drawSiteMap(); renderSiteDetail(); } };
   init();
 });

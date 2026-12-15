@@ -89,6 +89,12 @@ window.QC_CONFIG = {
   // Planned PMU observations, Nov 2026 – Aug 2027 (design doc, Table 4).
   pmuTarget: 3900,
 
+  // Site map: plot codes in the coordinates spreadsheet that the surveys write differently.
+  // The sheet numbers the Mangrove Last Point Zone 1 Rhizophora plots P01–P03, P07 and P08–P11
+  // (controls), while the design and the surveys use P1–P8 (P4 extra treatment, P5–P8 controls).
+  // Once the field team confirms which is which, add pairs here, e.g. "MLP_RM_Z1_P08": "MLP_RM_Z1_P5".
+  sitePlotAliases: {},
+
   // Automatic check thresholds.
   checks: {
     earliestDate: "2026-11-01",

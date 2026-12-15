@@ -15,6 +15,7 @@
     <nav class="tabs" id="tabs" role="tablist" hidden>
       <button type="button" role="tab" data-tab="review" data-i18n="tab_review">Review data</button>
       <button type="button" role="tab" data-tab="charts" data-i18n="tab_charts">Charts</button>
+      <button type="button" role="tab" data-tab="map" data-i18n="tab_map">Site Map</button>
     </nav>
     <div class="filters" id="filters" hidden>
       <label><span data-i18n="f_site">Site</span> <select id="f-site"><option value="" data-i18n="f_all">All</option></select></label>
@@ -106,12 +107,18 @@
     </section>
   </main>
 
+  <main id="sitemap" class="layout sitemap" hidden>
+    <section class="left"><div id="site-map" class="map"></div></section>
+    <aside class="right" id="site-detail"></aside>
+  </main>
+
   <div id="tip" class="tip" hidden></div>
   <div id="toast" class="toast" hidden></div>
 
   <script src="config.js"></script>
   <script src="form-labels.js"></script>
   <script src="i18n.js"></script>
+  <script src="site-points.js"></script>
   <script src="https://js.arcgis.com/4.34/init.js"></script>
   <script src="charts.js"></script>
   <script src="app.js"></script>
